@@ -571,43 +571,100 @@
         </div>
     </div>
 
+    <!-- EDIT BOOK MODAL -->
+    <div id="editBookModal" class="fixed inset-0 bg-black/80 z-50 hidden flex items-center justify-center p-4 backdrop-blur-md opacity-0 transition-opacity duration-300">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-900/50">
+                <h3 class="text-base font-bold text-white flex items-center gap-2">
+                    <i class="fas fa-pen-nib text-purple-400"></i> Edit Book
+                </h3>
+                <button onclick="closeEditBookModal()" class="text-slate-400 hover:text-white p-1"><i class="fas fa-times"></i></button>
+            </div>
+            <div class="p-5 overflow-y-auto flex-1 space-y-3 text-xs">
+                <input type="hidden" id="editBookId">
+                <div>
+                    <label class="block text-slate-400 mb-1 font-semibold">Book Title (বাংলা / English)</label>
+                    <input type="text" id="editBookTitle" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-slate-400 mb-1 font-semibold">Author Name</label>
+                        <input type="text" id="editBookAuthor" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1 font-semibold">Genre</label>
+                        <select id="editBookGenre" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500"></select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-slate-400 mb-1 font-semibold">Language</label>
+                        <select id="editBookLanguage" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500"></select>
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1 font-semibold">Cover Image URL</label>
+                        <input type="url" id="editBookCover" placeholder="https://..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1 font-semibold">Synopsis / Description</label>
+                    <textarea id="editBookDesc" rows="4" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500"></textarea>
+                </div>
+            </div>
+            <div class="p-4 border-t border-slate-800 bg-slate-900/80 flex justify-end gap-2">
+                <button onclick="closeEditBookModal()" class="px-4 py-2 bg-slate-800 text-slate-300 font-semibold rounded-xl text-xs">Cancel</button>
+                <button onclick="saveBookEdits()" class="px-5 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl text-xs transition shadow-lg shadow-purple-600/30">
+                    Save Changes
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification Container -->
     <div id="toast-container" class="fixed top-4 left-1/2 transform -translate-x-1/2 flex flex-col gap-2 w-11/12 max-w-sm pointer-events-none z-50"></div>
 
     <!-- Firebase v11.6.1 ESM Scripts -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { 
-            getAuth, 
-            signInAnonymously, 
-            signInWithCustomToken, 
-            onAuthStateChanged, 
-            GoogleAuthProvider, 
+        import {
+            getAuth,
+            onAuthStateChanged,
+            GoogleAuthProvider,
             FacebookAuthProvider,
-            signInWithPopup, 
+            signInWithPopup,
             signInWithEmailAndPassword,
             createUserWithEmailAndPassword,
             updateProfile,
-            signOut 
+            signOut
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { 
-            getFirestore, 
-            doc, 
-            getDoc, 
-            setDoc, 
-            updateDoc, 
-            deleteDoc, 
-            collection, 
-            onSnapshot, 
-            addDoc, 
-            getDocs 
+        import {
+            getFirestore,
+            doc,
+            getDoc,
+            setDoc,
+            updateDoc,
+            deleteDoc,
+            collection,
+            addDoc,
+            getDocs,
+            query,
+            orderBy,
+            limit,
+            runTransaction
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-        // Environment Firebase Credentials
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'novelabby-app-prod';
-        let firebaseConfig = {};
-        try {
-            firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+        // =====================================================================
+        // DATA MODEL (Cloud Firestore)
+        //   books/{bookId}                     title, author, genre, language, cover,
+        //                                      description, ownerUid, chapterTitles[],
+        //                                      chapterCount, createdAt
+        //   books/{bookId}/chapters/{0000}     title, content, order, createdAt
+        //   users/{uid}                        role ("Verified Writer"), email, name
+        //   users/{uid}/bookmarks/{bookId}     createdAt
+        //   writerApplications/{uid}           uid, name, email, status, createdAt
+        // =====================================================================
+
+        const firebaseConfig = {
   apiKey: "AIzaSyA0gNx_xAE-RBUrAEMwyTsvDPC-MOy50_w",
   authDomain: "novelabby-cb5b1.firebaseapp.com",
   projectId: "novelabby-cb5b1",
@@ -616,18 +673,17 @@
   appId: "1:612323971027:web:4db6738b6c2b7330106926",
   measurementId: "G-31WCZRNX8T"
 };
-        } catch (e) {
-            console.warn("Fallback firebase config used.");
-        }
 
         const app = initializeApp(firebaseConfig);
         const db = getFirestore(app);
         const auth = getAuth(app);
 
-        // Application State
-        const WRITER_STUDIO_ENABLED = false; // set to true to re-enable Writer Studio
+        // ---------------------------------------------------------------------
+        // Application state
+        // ---------------------------------------------------------------------
+        const WRITER_STUDIO_ENABLED = false; // set to true to re-enable Writer Studio for everyone
         let currentUser = null;
-        let currentRole = 'Reader'; // Options: 'Reader', 'Verified Writer', 'App Owner'
+        let currentRole = 'Reader'; // 'Reader', 'Verified Writer' or 'App Owner'
         let authMode = 'signin'; // 'signin' or 'signup'
         let cachedBooks = [];
         let cachedApplications = [];
@@ -638,226 +694,92 @@
         let readerFontFamily = 'serif';
         let readerTheme = 'dark';
         let hasPendingApplication = false;
+        const chapterCache = new Map();
 
-        // App Owner is granted automatically to these verified login emails (lowercase)
+        const BOOKS_CACHE_KEY = 'novelabby_books_v2';
+        const BOOKS_CACHE_MS = 5 * 60 * 1000; // visitors reuse the book list for 5 minutes (saves reads)
+        const LOCAL_BOOKMARKS_KEY = 'novelabby_bookmarks';
+        const MAX_CHAPTER_CHARS = 150000; // keeps one chapter safely under Firestore's 1 MB document limit
+
+        // App Owner is granted automatically to these verified login emails (lowercase).
+        // Sign in with Google (or verify your email) so the owner status applies.
         const OWNER_EMAILS = ['aman123pattanayak@gmail.com'];
+
+        const FALLBACK_COVER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600">' +
+            '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+            '<stop offset="0" stop-color="#4c1d95"/><stop offset="1" stop-color="#1e1b4b"/></linearGradient></defs>' +
+            '<rect width="400" height="600" fill="url(#g)"/>' +
+            '<text x="200" y="340" font-size="140" text-anchor="middle" fill="#c4b5fd" font-family="serif">N</text></svg>'
+        );
+
+        // ---------------------------------------------------------------------
+        // Small helpers
+        // ---------------------------------------------------------------------
+        function esc(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // Called by <img onerror> when a cover link is broken
+        window.coverFallback = function(img) {
+            img.onerror = null;
+            img.src = FALLBACK_COVER;
+        };
+
+        function coverSrc(book) {
+            return esc(book.cover || FALLBACK_COVER);
+        }
+
+        function isValidCoverUrl(url) {
+            return !url || /^(https?:\/\/|\/)/i.test(url);
+        }
 
         function isOwnerEmail(user) {
             return !!(user && user.emailVerified && user.email &&
                 OWNER_EMAILS.includes(user.email.toLowerCase()));
         }
 
-        async function initAuth() {
-            const token = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
-            try {
-                if (token) {
-                    await signInWithCustomToken(auth, token);
-                } else if (!auth.currentUser) {
-                    await signInAnonymously(auth);
-                }
-            } catch (err) {
-                console.warn("Anonymous auth init offline fallback active.");
-            }
+        function isGuest() {
+            return !currentUser || currentUser.isAnonymous;
         }
 
-        onAuthStateChanged(auth, async (user) => {
-            currentUser = user;
-            if (user && !user.isAnonymous) {
-                await loadUserProfile(user);
-            } else {
-                currentRole = 'Reader';
-            }
-            updateAuthUI();
-            updateRoleUI();
-            setupRealtimeListeners();
-        });
-
-        async function loadUserProfile(user) {
-            try {
-                const userRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile');
-                const snap = await getDoc(userRef);
-                if (snap.exists()) {
-                    currentRole = snap.data().role || 'Reader';
-                } else {
-                    currentRole = 'Reader';
-                    await setDoc(userRef, {
-                        role: 'Reader',
-                        email: user.email || '',
-                        name: user.displayName || 'Reader',
-                        createdAt: Date.now()
-                    }, { merge: true }).catch(e => console.warn(e));
-                }
-            } catch (e) {
-                console.warn("Profile load offline fallback", e);
-                currentRole = 'Reader';
-            }
-
-            // Owner status comes only from the verified email list above
-            if (isOwnerEmail(user)) {
-                if (currentRole !== 'App Owner') await saveUserRole('App Owner');
-            } else if (currentRole === 'App Owner') {
-                await saveUserRole('Reader'); // revokes owner rights granted by the old activation key
-            }
+        function canPublish() {
+            return !isGuest() && (currentRole === 'App Owner' || currentRole === 'Verified Writer');
         }
 
-        async function saveUserRole(newRole) {
-            if (!currentUser || currentUser.isAnonymous) return;
-            currentRole = newRole;
-            try {
-                const userRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'profile');
-                await setDoc(userRef, {
-                    role: newRole,
-                    updatedAt: Date.now()
-                }, { merge: true });
-            } catch (e) {
-                console.warn("Role update saved locally", e);
-            }
-            updateRoleUI();
-            updateAuthUI();
+        function isSample(book) {
+            return !!book && String(book.id).startsWith('sample-');
         }
 
-        // Social Logins
-        window.loginWithGoogle = async function() {
-            try {
-                const provider = new GoogleAuthProvider();
-                await signInWithPopup(auth, provider);
-                toggleAuthModal();
-                showToast("Logged in with Google", "success");
-            } catch (err) {
-                showToast("Google Login unavailable in sandbox. Try Email Sign-Up!", "error");
-            }
-        };
-
-        window.loginWithFacebook = async function() {
-            try {
-                const provider = new FacebookAuthProvider();
-                await signInWithPopup(auth, provider);
-                toggleAuthModal();
-                showToast("Logged in with Facebook", "success");
-            } catch (err) {
-                showToast("Facebook Login unavailable in sandbox. Try Email Sign-Up!", "error");
-            }
-        };
-
-        window.switchAuthTab = function(mode) {
-            authMode = mode;
-            const tabIn = document.getElementById('tabSignIn');
-            const tabUp = document.getElementById('tabSignUp');
-            const nameGroup = document.getElementById('nameInputGroup');
-            const submitBtn = document.getElementById('btnSubmitAuth');
-
-            if (mode === 'signin') {
-                tabIn.className = 'flex-1 py-1.5 rounded-lg bg-purple-600 text-white text-center';
-                tabUp.className = 'flex-1 py-1.5 rounded-lg text-slate-400 hover:text-white text-center';
-                nameGroup.classList.add('hidden');
-                submitBtn.textContent = 'Sign In with Email';
-            } else {
-                tabUp.className = 'flex-1 py-1.5 rounded-lg bg-purple-600 text-white text-center';
-                tabIn.className = 'flex-1 py-1.5 rounded-lg text-slate-400 hover:text-white text-center';
-                nameGroup.classList.remove('hidden');
-                submitBtn.textContent = 'Create New Account';
-            }
-        };
-
-        window.handleEmailAuth = async function(event) {
-            event.preventDefault();
-            const email = document.getElementById('authEmail').value.trim();
-            const password = document.getElementById('authPassword').value;
-            const name = document.getElementById('authName').value.trim() || 'Reader';
-
-            try {
-                if (authMode === 'signup') {
-                    const cred = await createUserWithEmailAndPassword(auth, email, password);
-                    await updateProfile(cred.user, { displayName: name });
-                    showToast("Account created successfully!", "success");
-                } else {
-                    await signInWithEmailAndPassword(auth, email, password);
-                    showToast("Signed in successfully!", "success");
-                }
-                toggleAuthModal();
-            } catch (err) {
-                showToast(err.message.replace('Firebase:', ''), "error");
-            }
-        };
-
-        window.handleLogout = async function() {
-            try {
-                await signOut(auth);
-                await signInAnonymously(auth);
-                currentRole = 'Reader';
-                updateAuthUI();
-                updateRoleUI();
-                toggleAuthModal();
-                showToast("Signed out", "info");
-            } catch (e) {
-                showToast("Error signing out", "error");
-            }
-        };
-
-        function updateAuthUI() {
-            const loggedOut = document.getElementById('loggedOutState');
-            const loggedIn = document.getElementById('loggedInState');
-            const drawerName = document.getElementById('drawerUserName');
-            const drawerEmail = document.getElementById('drawerUserEmail');
-            const drawerInitial = document.getElementById('drawerAvatarInitial');
-            const drawerAuthText = document.getElementById('drawerAuthBtnText');
-
-            if (currentUser && !currentUser.isAnonymous) {
-                loggedOut.classList.add('hidden');
-                loggedIn.classList.remove('hidden');
-                const name = currentUser.displayName || 'Novel Reader';
-                const email = currentUser.email || 'User Account';
-                
-                document.getElementById('accountName').textContent = name;
-                document.getElementById('accountEmail').textContent = email;
-                document.getElementById('accountAvatarText').textContent = name[0].toUpperCase();
-
-                drawerName.textContent = name;
-                drawerEmail.textContent = email;
-                drawerInitial.textContent = name[0].toUpperCase();
-                drawerAuthText.textContent = 'Account Profile';
-                document.getElementById('headerRoleBadge').classList.remove('hidden');
-            } else {
-                loggedOut.classList.remove('hidden');
-                loggedIn.classList.add('hidden');
-                drawerName.textContent = 'Guest Reader';
-                drawerEmail.textContent = 'Not logged in';
-                drawerInitial.textContent = 'N';
-                drawerAuthText.textContent = 'Sign In / Account';
-                document.getElementById('headerRoleBadge').classList.add('hidden');
-            }
+        function findBook(bookId) {
+            return cachedBooks.find(b => b.id === bookId) || SAMPLE_BOOKS.find(b => b.id === bookId) || null;
         }
 
-        function updateRoleUI() {
-            const badgeText = currentRole === 'App Owner' ? '👑 App Owner' : (currentRole === 'Verified Writer' ? '✍️ Verified Writer' : '📖 Reader');
-            document.getElementById('drawerRoleBadgePill').innerHTML = `<span>${badgeText}</span>`;
-            document.getElementById('accountRolePill').innerHTML = badgeText;
-            document.getElementById('studioRoleBadge').textContent = badgeText;
-
-            // Studio links: visible to everyone when enabled, otherwise only to the App Owner
-            const showStudioEntry = WRITER_STUDIO_ENABLED || currentRole === 'App Owner';
-            document.getElementById('drawerStudioLink')?.classList.toggle('hidden', !showStudioEntry);
-            document.getElementById('navStudioBtn')?.classList.toggle('hidden', !showStudioEntry);
-
-            const guestNotice = document.getElementById('studioGuestNotice');
-            const readerView = document.getElementById('studioReaderView');
-            const writerView = document.getElementById('studioWriterView');
-            const adminView = document.getElementById('studioAdminView');
-
-            [guestNotice, readerView, writerView, adminView].forEach(v => v?.classList.add('hidden'));
-
-            if (!currentUser || currentUser.isAnonymous) {
-                guestNotice?.classList.remove('hidden');
-            } else if (currentRole === 'Reader') {
-                readerView?.classList.remove('hidden');
-            } else if (currentRole === 'Verified Writer') {
-                writerView?.classList.remove('hidden');
-            } else if (currentRole === 'App Owner') {
-                writerView?.classList.remove('hidden');
-                adminView?.classList.remove('hidden');
-            }
+        function getChapterTitles(book) {
+            if (!book) return [];
+            if (Array.isArray(book.chapters)) return book.chapters.map(c => c.title);
+            return Array.isArray(book.chapterTitles) ? book.chapterTitles : [];
         }
 
+        function chapterDocId(index) {
+            return String(index).padStart(4, '0');
+        }
+
+        function errText(e) {
+            const code = e && e.code ? String(e.code) : '';
+            if (code.includes('permission-denied')) return "You don't have permission to do that.";
+            if (code.includes('unavailable')) return "Can't reach the database. Check your internet connection.";
+            return (e && e.message ? e.message : 'Something went wrong').replace('Firebase:', '').trim();
+        }
+
+        // ---------------------------------------------------------------------
+        // Sample books (shown only while the database has no books yet)
+        // ---------------------------------------------------------------------
         const SAMPLE_BOOKS = [
             {
                 id: 'sample-1',
@@ -914,94 +836,283 @@
             }
         ];
 
-        function setupRealtimeListeners() {
-            if (!currentUser) return;
-            const collRef = collection(db, 'artifacts', appId, 'public', 'data');
-            
-            onSnapshot(collRef, (snapshot) => {
-                const books = [];
-                const applications = [];
-                let foundMyApp = false;
+        // ---------------------------------------------------------------------
+        // Auth
+        // ---------------------------------------------------------------------
+        async function loadUserProfile(user) {
+            if (isOwnerEmail(user)) {
+                currentRole = 'App Owner';
+                return;
+            }
+            try {
+                const snap = await getDoc(doc(db, 'users', user.uid));
+                currentRole = (snap.exists() && snap.data().role === 'Verified Writer') ? 'Verified Writer' : 'Reader';
+            } catch (e) {
+                console.warn("Could not load profile", e);
+                currentRole = 'Reader';
+            }
+        }
 
-                snapshot.forEach(d => {
-                    const data = d.data();
-                    if (data.type === 'book') {
-                        books.push({ id: d.id, ...data });
-                    } else if (data.type === 'writer_application') {
-                        applications.push({ id: d.id, ...data });
-                        if (data.uid === currentUser.uid) foundMyApp = true;
-                    }
-                });
+        async function checkMyApplication() {
+            if (isGuest()) return;
+            try {
+                const snap = await getDoc(doc(db, 'writerApplications', currentUser.uid));
+                hasPendingApplication = snap.exists() && snap.data().status === 'pending';
+            } catch (e) {
+                hasPendingApplication = false;
+            }
+            updateRoleUI();
+        }
 
-                // Merge sample fallback items if DB is empty
-                if (books.length === 0) {
-                    cachedBooks = SAMPLE_BOOKS;
+        // Social logins
+        window.loginWithGoogle = async function() {
+            try {
+                await signInWithPopup(auth, new GoogleAuthProvider());
+                toggleAuthModal();
+                showToast("Logged in with Google", "success");
+            } catch (err) {
+                if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') return;
+                showToast("Google sign-in failed: " + (err.code || err.message), "error");
+            }
+        };
+
+        window.loginWithFacebook = async function() {
+            try {
+                await signInWithPopup(auth, new FacebookAuthProvider());
+                toggleAuthModal();
+                showToast("Logged in with Facebook", "success");
+            } catch (err) {
+                if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') return;
+                showToast("Facebook sign-in isn't set up yet. Please use Google or email.", "error");
+            }
+        };
+
+        window.switchAuthTab = function(mode) {
+            authMode = mode;
+            const tabIn = document.getElementById('tabSignIn');
+            const tabUp = document.getElementById('tabSignUp');
+            const nameGroup = document.getElementById('nameInputGroup');
+            const submitBtn = document.getElementById('btnSubmitAuth');
+
+            if (mode === 'signin') {
+                tabIn.className = 'flex-1 py-1.5 rounded-lg bg-purple-600 text-white text-center';
+                tabUp.className = 'flex-1 py-1.5 rounded-lg text-slate-400 hover:text-white text-center';
+                nameGroup.classList.add('hidden');
+                submitBtn.textContent = 'Sign In with Email';
+            } else {
+                tabUp.className = 'flex-1 py-1.5 rounded-lg bg-purple-600 text-white text-center';
+                tabIn.className = 'flex-1 py-1.5 rounded-lg text-slate-400 hover:text-white text-center';
+                nameGroup.classList.remove('hidden');
+                submitBtn.textContent = 'Create New Account';
+            }
+        };
+
+        window.handleEmailAuth = async function(event) {
+            event.preventDefault();
+            const email = document.getElementById('authEmail').value.trim();
+            const password = document.getElementById('authPassword').value;
+            const name = document.getElementById('authName').value.trim() || 'Reader';
+
+            try {
+                if (authMode === 'signup') {
+                    const cred = await createUserWithEmailAndPassword(auth, email, password);
+                    await updateProfile(cred.user, { displayName: name });
+                    showToast("Account created successfully!", "success");
                 } else {
-                    cachedBooks = books.sort((a,b) => b.createdAt - a.createdAt);
+                    await signInWithEmailAndPassword(auth, email, password);
+                    showToast("Signed in successfully!", "success");
                 }
+                toggleAuthModal();
+            } catch (err) {
+                showToast(String(err.message || err).replace('Firebase:', ''), "error");
+            }
+        };
 
-                renderHotNovels();
-                renderLatestReleases();
-                renderStudioBooks();
-                
-                cachedApplications = applications.filter(a => a.status === 'pending');
-                if (currentRole === 'App Owner') renderAdminApplications();
+        window.handleLogout = async function() {
+            try {
+                await signOut(auth);
+                toggleAuthModal();
+                showToast("Signed out", "info");
+            } catch (e) {
+                showToast("Error signing out", "error");
+            }
+        };
 
-                if (hasPendingApplication !== foundMyApp) {
-                    hasPendingApplication = foundMyApp;
-                    if (foundMyApp) {
-                        document.getElementById('btnApplyWriter')?.classList.add('hidden');
-                        document.getElementById('pendingAppNotice')?.classList.remove('hidden');
+        function updateAuthUI() {
+            const loggedOut = document.getElementById('loggedOutState');
+            const loggedIn = document.getElementById('loggedInState');
+            const drawerName = document.getElementById('drawerUserName');
+            const drawerEmail = document.getElementById('drawerUserEmail');
+            const drawerInitial = document.getElementById('drawerAvatarInitial');
+            const drawerAuthText = document.getElementById('drawerAuthBtnText');
+
+            if (!isGuest()) {
+                loggedOut.classList.add('hidden');
+                loggedIn.classList.remove('hidden');
+                const name = currentUser.displayName || 'Novel Reader';
+                const email = currentUser.email || 'User Account';
+
+                document.getElementById('accountName').textContent = name;
+                document.getElementById('accountEmail').textContent = email;
+                document.getElementById('accountAvatarText').textContent = name[0].toUpperCase();
+
+                drawerName.textContent = name;
+                drawerEmail.textContent = email;
+                drawerInitial.textContent = name[0].toUpperCase();
+                drawerAuthText.textContent = 'Account Profile';
+                document.getElementById('headerRoleBadge').classList.remove('hidden');
+            } else {
+                loggedOut.classList.remove('hidden');
+                loggedIn.classList.add('hidden');
+                drawerName.textContent = 'Guest Reader';
+                drawerEmail.textContent = 'Not logged in';
+                drawerInitial.textContent = 'N';
+                drawerAuthText.textContent = 'Sign In / Account';
+                document.getElementById('headerRoleBadge').classList.add('hidden');
+            }
+        }
+
+        function updateRoleUI() {
+            const badgeText = currentRole === 'App Owner' ? '👑 App Owner' : (currentRole === 'Verified Writer' ? '✍️ Verified Writer' : '📖 Reader');
+            document.getElementById('drawerRoleBadgePill').innerHTML = `<span>${badgeText}</span>`;
+            document.getElementById('accountRolePill').innerHTML = badgeText;
+            document.getElementById('studioRoleBadge').textContent = badgeText;
+
+            // Studio links: visible to everyone when enabled, otherwise only to the App Owner
+            const showStudioEntry = WRITER_STUDIO_ENABLED || currentRole === 'App Owner';
+            document.getElementById('drawerStudioLink')?.classList.toggle('hidden', !showStudioEntry);
+            document.getElementById('navStudioBtn')?.classList.toggle('hidden', !showStudioEntry);
+
+            const guestNotice = document.getElementById('studioGuestNotice');
+            const readerView = document.getElementById('studioReaderView');
+            const writerView = document.getElementById('studioWriterView');
+            const adminView = document.getElementById('studioAdminView');
+
+            [guestNotice, readerView, writerView, adminView].forEach(v => v?.classList.add('hidden'));
+
+            if (isGuest()) {
+                guestNotice?.classList.remove('hidden');
+            } else if (currentRole === 'Reader') {
+                readerView?.classList.remove('hidden');
+                document.getElementById('btnApplyWriter')?.classList.toggle('hidden', hasPendingApplication);
+                document.getElementById('pendingAppNotice')?.classList.toggle('hidden', !hasPendingApplication);
+            } else if (currentRole === 'Verified Writer') {
+                writerView?.classList.remove('hidden');
+            } else if (currentRole === 'App Owner') {
+                writerView?.classList.remove('hidden');
+                adminView?.classList.remove('hidden');
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Loading books (one read of the book list, cached for 5 minutes)
+        // ---------------------------------------------------------------------
+        function applyBooks(books) {
+            cachedBooks = books.length ? books : SAMPLE_BOOKS;
+            renderAllBookViews();
+        }
+
+        async function loadBooks(force = false) {
+            if (!force) {
+                try {
+                    const cached = JSON.parse(localStorage.getItem(BOOKS_CACHE_KEY) || 'null');
+                    if (cached && Array.isArray(cached.books) && Date.now() - cached.t < BOOKS_CACHE_MS) {
+                        applyBooks(cached.books);
+                        return;
                     }
-                }
-            }, (err) => {
-                console.warn("Firestore offline snapshot. Rendering cached/sample data.");
-                cachedBooks = SAMPLE_BOOKS;
-                renderHotNovels();
-                renderLatestReleases();
-                renderStudioBooks();
-            });
+                } catch (e) { /* ignore broken cache */ }
+            }
+            try {
+                const snap = await getDocs(query(collection(db, 'books'), orderBy('createdAt', 'desc'), limit(100)));
+                const books = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                try {
+                    localStorage.setItem(BOOKS_CACHE_KEY, JSON.stringify({ t: Date.now(), books }));
+                } catch (e) { /* storage may be unavailable */ }
+                applyBooks(books);
+            } catch (e) {
+                console.warn("Could not load books", e);
+                applyBooks([]);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Rendering
+        // ---------------------------------------------------------------------
+        function bookCardHtml(b, showGenre = true) {
+            return `
+                <div onclick="viewBookDetails('${esc(b.id)}')" class="novel-card group cursor-pointer border border-slate-800 hover:border-purple-500/50">
+                    <img src="${coverSrc(b)}" alt="${esc(b.title)}" onerror="coverFallback(this)" class="w-full h-full object-cover group-hover:scale-105 transition duration-500">
+                    <div class="novel-card-overlay absolute inset-0 flex flex-col justify-end p-2.5">
+                        ${showGenre ? `<span class="text-[9px] font-bold text-purple-300 uppercase bg-purple-950/80 px-2 py-0.5 rounded w-max mb-1 border border-purple-800/40">${esc(b.genre)}</span>` : ''}
+                        <h4 class="text-xs font-bold text-white leading-tight line-clamp-2">${esc(b.title)}</h4>
+                        <p class="text-[10px] text-slate-300 truncate mt-0.5">${esc(b.author)}</p>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderAllBookViews() {
+            renderHotNovels();
+            renderLatestReleases();
+            renderStudioBooks();
+            renderLibrary();
+
+            const genresView = document.getElementById('view-genres');
+            if (genresView && !genresView.classList.contains('hidden')) filterGenre(activeGenreFilter);
+
+            const popularView = document.getElementById('view-popular');
+            if (popularView && !popularView.classList.contains('hidden')) {
+                document.getElementById('popularBooksGrid').innerHTML = document.getElementById('hotNovelsGrid').innerHTML;
+            }
         }
 
         function renderHotNovels() {
             const grid = document.getElementById('hotNovelsGrid');
             if (!grid) return;
-            
-            const list = cachedBooks.slice(0, 6);
-            grid.innerHTML = list.map(b => `
-                <div onclick="viewBookDetails('${b.id}')" class="novel-card group cursor-pointer border border-slate-800 hover:border-purple-500/50">
-                    <img src="${b.cover || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&w=400&q=80'}" alt="${b.title}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500">
-                    <div class="novel-card-overlay absolute inset-0 flex flex-col justify-end p-2.5">
-                        <span class="text-[9px] font-bold text-purple-300 uppercase bg-purple-950/80 px-2 py-0.5 rounded w-max mb-1 border border-purple-800/40">${b.genre}</span>
-                        <h4 class="text-xs font-bold text-white leading-tight line-clamp-2">${b.title}</h4>
-                        <p class="text-[10px] text-slate-300 truncate mt-0.5">${b.author}</p>
-                    </div>
-                </div>
-            `).join('');
+            grid.innerHTML = cachedBooks.slice(0, 6).map(b => bookCardHtml(b)).join('');
         }
 
         function renderLatestReleases() {
             const container = document.getElementById('latestReleasesList');
             if (!container) return;
 
-            container.innerHTML = cachedBooks.map(b => `
-                <div onclick="viewBookDetails('${b.id}')" class="p-3 bg-slate-900 border border-slate-800/80 hover:border-purple-500/40 rounded-xl flex items-center justify-between cursor-pointer transition group">
+            container.innerHTML = cachedBooks.map(b => {
+                const count = getChapterTitles(b).length;
+                return `
+                <div onclick="viewBookDetails('${esc(b.id)}')" class="p-3 bg-slate-900 border border-slate-800/80 hover:border-purple-500/40 rounded-xl flex items-center justify-between cursor-pointer transition group">
                     <div class="flex items-center gap-3 overflow-hidden">
                         <div class="w-10 h-14 bg-slate-800 rounded-lg overflow-hidden flex-shrink-0">
-                            <img src="${b.cover || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&w=400&q=80'}" class="w-full h-full object-cover">
+                            <img src="${coverSrc(b)}" alt="" onerror="coverFallback(this)" class="w-full h-full object-cover">
                         </div>
                         <div class="overflow-hidden">
-                            <h4 class="text-xs font-bold text-slate-200 group-hover:text-purple-300 transition truncate">${b.title}</h4>
-                            <p class="text-[10px] text-slate-400 truncate">${b.author} • ${b.genre}</p>
-                            <span class="text-[9px] text-purple-400 font-semibold">${b.chapters ? b.chapters.length : 1} Chapters</span>
+                            <h4 class="text-xs font-bold text-slate-200 group-hover:text-purple-300 transition truncate">${esc(b.title)}</h4>
+                            <p class="text-[10px] text-slate-400 truncate">${esc(b.author)} • ${esc(b.genre)}</p>
+                            <span class="text-[9px] text-purple-400 font-semibold">${count} Chapter${count === 1 ? '' : 's'}</span>
                         </div>
                     </div>
                     <i class="fas fa-chevron-right text-slate-600 text-xs group-hover:text-purple-400"></i>
                 </div>
-            `).join('');
+            `;
+            }).join('');
+        }
+
+        function renderLibrary() {
+            const grid = document.getElementById('libraryBooksGrid');
+            if (!grid) return;
+            const saved = cachedBooks.filter(b => bookmarkedBookIds.has(b.id));
+            if (!saved.length) {
+                grid.innerHTML = `
+                    <div class="col-span-full text-center py-12 text-slate-500">
+                        <i class="fas fa-bookmark text-4xl mb-3 opacity-40"></i>
+                        <p class="text-sm">No bookmarks saved yet. Click the bookmark icon on any novel to save it here!</p>
+                    </div>`;
+                return;
+            }
+            grid.innerHTML = saved.map(b => bookCardHtml(b)).join('');
         }
 
         const GENRES_LIST = ['ALL', 'Scripture', 'Poetry', 'Romance', 'Mystery', 'Fantasy', 'Thriller', 'Action', 'Sci-Fi', 'Horror', 'Drama', 'Historical', 'Adventure'];
+        const LANGUAGES_LIST = ['Bengali', 'English', 'Bilingual'];
 
         window.renderGenresView = function() {
             const grid = document.getElementById('genresListGrid');
@@ -1021,133 +1132,130 @@
             const filtered = genre === 'ALL' ? cachedBooks : cachedBooks.filter(b => b.genre === genre);
 
             if (filtered.length === 0) {
-                container.innerHTML = `<div class="col-span-full text-center py-8 text-slate-500 text-xs">No books available under "${genre}".</div>`;
+                container.innerHTML = `<div class="col-span-full text-center py-8 text-slate-500 text-xs">No books available under "${esc(genre)}".</div>`;
                 return;
             }
-
-            container.innerHTML = filtered.map(b => `
-                <div onclick="viewBookDetails('${b.id}')" class="novel-card group cursor-pointer border border-slate-800 hover:border-purple-500/50">
-                    <img src="${b.cover || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&w=400&q=80'}" class="w-full h-full object-cover">
-                    <div class="novel-card-overlay absolute inset-0 flex flex-col justify-end p-2.5">
-                        <span class="text-[9px] font-bold text-purple-300 uppercase bg-purple-950/80 px-2 py-0.5 rounded w-max mb-1">${b.genre}</span>
-                        <h4 class="text-xs font-bold text-white line-clamp-2">${b.title}</h4>
-                        <p class="text-[10px] text-slate-300 truncate">${b.author}</p>
-                    </div>
-                </div>
-            `).join('');
+            container.innerHTML = filtered.map(b => bookCardHtml(b)).join('');
         };
 
         window.handleSearch = function() {
-            const query = document.getElementById('searchInput').value.toLowerCase().trim();
+            const term = document.getElementById('searchInput').value.toLowerCase().trim();
             const container = document.getElementById('searchResultsGrid');
-            if (!query) {
+            if (!term) {
                 container.innerHTML = `<div class="col-span-full text-center py-10 text-slate-500 text-xs">Type to search through books and authors...</div>`;
                 return;
             }
 
-            const matches = cachedBooks.filter(b => b.title.toLowerCase().includes(query) || b.author.toLowerCase().includes(query) || b.genre.toLowerCase().includes(query));
+            const matches = cachedBooks.filter(b =>
+                String(b.title || '').toLowerCase().includes(term) ||
+                String(b.author || '').toLowerCase().includes(term) ||
+                String(b.genre || '').toLowerCase().includes(term));
             if (matches.length === 0) {
                 container.innerHTML = `<div class="col-span-full text-center py-10 text-slate-500 text-xs">No matching books found.</div>`;
                 return;
             }
-
-            container.innerHTML = matches.map(b => `
-                <div onclick="viewBookDetails('${b.id}')" class="novel-card group cursor-pointer border border-slate-800">
-                    <img src="${b.cover || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&w=400&q=80'}" class="w-full h-full object-cover">
-                    <div class="novel-card-overlay absolute inset-0 flex flex-col justify-end p-2.5">
-                        <h4 class="text-xs font-bold text-white line-clamp-2">${b.title}</h4>
-                        <p class="text-[10px] text-slate-300">${b.author}</p>
-                    </div>
-                </div>
-            `).join('');
+            container.innerHTML = matches.map(b => bookCardHtml(b, false)).join('');
         };
 
-        window.viewBookDetails = async function(bookId) {
-            currentViewBookId = bookId;
-            const book = cachedBooks.find(b => b.id === bookId) || SAMPLE_BOOKS[0];
-            const isBookmarked = bookmarkedBookIds.has(bookId);
+        // ---------------------------------------------------------------------
+        // Book details and reader
+        // ---------------------------------------------------------------------
+        window.viewBookDetails = function(bookId) {
+            const book = findBook(bookId) || SAMPLE_BOOKS[0];
+            currentViewBookId = book.id;
+            const isBookmarked = bookmarkedBookIds.has(book.id);
+            const titles = getChapterTitles(book);
+
+            const chaptersHtml = titles.length
+                ? titles.map((title, idx) => `
+                    <div onclick="openReaderForBook('${esc(book.id)}', ${idx})" class="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl flex justify-between items-center cursor-pointer transition group">
+                        <span class="text-xs font-bold text-slate-200 group-hover:text-purple-300 truncate pr-2">${esc(title)}</span>
+                        <i class="fas fa-chevron-right text-slate-600 text-xs group-hover:text-purple-400"></i>
+                    </div>
+                `).join('')
+                : `<div class="text-xs text-slate-500 py-3">No chapters published yet.</div>`;
 
             const view = document.getElementById('view-book-detail');
             view.innerHTML = `
                 <div class="relative h-60 bg-slate-900">
-                    <img src="${book.cover || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&w=400&q=80'}" class="w-full h-full object-cover opacity-30 blur-md">
+                    <img src="${coverSrc(book)}" alt="" onerror="coverFallback(this)" class="w-full h-full object-cover opacity-30 blur-md">
                     <div class="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/60 to-transparent"></div>
                     <button onclick="navigate('home')" class="absolute top-4 left-4 w-9 h-9 rounded-xl bg-black/60 backdrop-blur text-white flex items-center justify-center z-10">
                         <i class="fas fa-arrow-left"></i>
                     </button>
                     <div class="absolute -bottom-12 left-5 flex gap-4 items-end z-10 w-full pr-8">
-                        <img src="${book.cover || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&w=400&q=80'}" class="w-24 h-36 rounded-xl object-cover shadow-2xl border-2 border-slate-800 flex-shrink-0">
+                        <img src="${coverSrc(book)}" alt="${esc(book.title)}" onerror="coverFallback(this)" class="w-24 h-36 rounded-xl object-cover shadow-2xl border-2 border-slate-800 flex-shrink-0">
                         <div class="overflow-hidden pb-1">
-                            <span class="px-2 py-0.5 bg-purple-600 text-[10px] font-bold rounded text-white uppercase">${book.genre}</span>
-                            <h2 class="text-lg font-bold text-white truncate mt-1">${book.title}</h2>
-                            <p class="text-xs text-slate-300 truncate">${book.author}</p>
+                            <span class="px-2 py-0.5 bg-purple-600 text-[10px] font-bold rounded text-white uppercase">${esc(book.genre)}</span>
+                            <h2 class="text-lg font-bold text-white truncate mt-1">${esc(book.title)}</h2>
+                            <p class="text-xs text-slate-300 truncate">${esc(book.author)}</p>
                         </div>
                     </div>
                 </div>
 
                 <div class="pt-16 px-5 pb-8 space-y-6">
                     <div class="flex gap-3">
-                        <button onclick="openReaderForBook('${book.id}', 0)" class="flex-1 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl shadow-lg shadow-purple-600/30 text-xs transition">
+                        <button onclick="openReaderForBook('${esc(book.id)}', 0)" class="flex-1 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl shadow-lg shadow-purple-600/30 text-xs transition">
                             Start Reading Now
                         </button>
-                        <button onclick="toggleBookmark('${book.id}')" class="px-4 py-3 bg-slate-900 border border-slate-800 ${isBookmarked ? 'text-amber-400' : 'text-slate-400'} rounded-xl text-xs font-bold transition">
+                        <button onclick="toggleBookmark('${esc(book.id)}')" class="px-4 py-3 bg-slate-900 border border-slate-800 ${isBookmarked ? 'text-amber-400' : 'text-slate-400'} rounded-xl text-xs font-bold transition">
                             <i class="fas fa-bookmark mr-1"></i> ${isBookmarked ? 'Bookmarked' : 'Bookmark'}
                         </button>
                     </div>
 
                     <div>
                         <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Synopsis</h3>
-                        <p class="text-xs text-slate-300 leading-relaxed">${book.description || 'No description available.'}</p>
+                        <p class="text-xs text-slate-300 leading-relaxed">${esc(book.description || 'No description available.')}</p>
                     </div>
 
                     <div>
                         <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Chapters</h3>
-                        <div id="bookDetailChaptersList" class="space-y-2">
-                            <!-- Dynamic chapters -->
-                        </div>
+                        <div id="bookDetailChaptersList" class="space-y-2">${chaptersHtml}</div>
                     </div>
                 </div>
             `;
             navigate('book-detail');
-            loadBookChaptersUI(book);
         };
 
-        function loadBookChaptersUI(book) {
-            const list = document.getElementById('bookDetailChaptersList');
-            const chaps = book.chapters || [{ title: 'Chapter 1', content: 'Content coming soon...' }];
-            window.activeBookChapters = chaps;
-            window.activeBookTitle = book.title;
-
-            list.innerHTML = chaps.map((ch, idx) => `
-                <div onclick="openReaderForBook('${book.id}', ${idx})" class="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl flex justify-between items-center cursor-pointer transition group">
-                    <span class="text-xs font-bold text-slate-200 group-hover:text-purple-300 truncate pr-2">${ch.title}</span>
-                    <i class="fas fa-chevron-right text-slate-600 text-xs group-hover:text-purple-400"></i>
-                </div>
-            `).join('');
+        // Sample books keep their chapters in the page; real books load one chapter at a time
+        async function getChapter(book, index) {
+            if (Array.isArray(book.chapters)) return book.chapters[index] || null;
+            const key = `${book.id}/${index}`;
+            if (chapterCache.has(key)) return chapterCache.get(key);
+            const snap = await getDoc(doc(db, 'books', book.id, 'chapters', chapterDocId(index)));
+            if (!snap.exists()) return null;
+            const data = snap.data();
+            chapterCache.set(key, data);
+            return data;
         }
 
-        window.toggleBookmark = function(bookId) {
-            if (bookmarkedBookIds.has(bookId)) {
-                bookmarkedBookIds.delete(bookId);
-                showToast("Removed from bookmarks", "info");
-            } else {
-                bookmarkedBookIds.add(bookId);
-                showToast("Added to bookmarks!", "success");
+        window.openReaderForBook = async function(bookId, chapterIndex) {
+            const book = findBook(bookId);
+            if (!book) return;
+            const titles = getChapterTitles(book);
+            if (!titles[chapterIndex]) {
+                showToast("No chapters published yet.", "info");
+                return;
             }
-            viewBookDetails(bookId);
-        };
 
-        window.openReaderForBook = function(bookId, chapterIndex) {
-            const chaps = window.activeBookChapters || [];
-            if (!chaps[chapterIndex]) return;
+            let chapter;
+            try {
+                chapter = await getChapter(book, chapterIndex);
+            } catch (e) {
+                showToast("Couldn't load this chapter: " + errText(e), "error");
+                return;
+            }
+            if (!chapter) {
+                showToast("This chapter could not be found.", "error");
+                return;
+            }
 
-            const chapter = chaps[chapterIndex];
-            document.getElementById('readerChapterTitle').textContent = chapter.title;
-            document.getElementById('readerBookTitle').textContent = window.activeBookTitle || 'NovelAbby';
-            document.getElementById('readerProgressText').textContent = `Chapter ${chapterIndex + 1} of ${chaps.length}`;
+            document.getElementById('readerChapterTitle').textContent = chapter.title || titles[chapterIndex];
+            document.getElementById('readerBookTitle').textContent = book.title || 'NovelAbby';
+            document.getElementById('readerProgressText').textContent = `Chapter ${chapterIndex + 1} of ${titles.length}`;
 
             // Format line breaks for reading
-            const bodyHtml = chapter.content.split('\n').map(p => p.trim() ? `<p class="mb-4">${p}</p>` : '<br/>').join('');
+            const bodyHtml = String(chapter.content || '').split('\n').map(p => p.trim() ? `<p class="mb-4">${esc(p)}</p>` : '<br/>').join('');
             document.getElementById('readerContent').innerHTML = bodyHtml;
 
             // Nav buttons
@@ -1157,7 +1265,7 @@
             btnPrev.disabled = chapterIndex === 0;
             btnPrev.onclick = () => openReaderForBook(bookId, chapterIndex - 1);
 
-            btnNext.disabled = chapterIndex === chaps.length - 1;
+            btnNext.disabled = chapterIndex === titles.length - 1;
             btnNext.onclick = () => openReaderForBook(bookId, chapterIndex + 1);
 
             document.getElementById('readerSettingsPanel').classList.add('hidden');
@@ -1192,32 +1300,164 @@
             content.classList.add(`reader-theme-${theme}`);
         };
 
+        // ---------------------------------------------------------------------
+        // Bookmarks (saved per account in Firestore; guests keep them on this device)
+        // ---------------------------------------------------------------------
+        function readLocalBookmarks() {
+            try {
+                const list = JSON.parse(localStorage.getItem(LOCAL_BOOKMARKS_KEY) || '[]');
+                return Array.isArray(list) ? list : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function writeLocalBookmarks() {
+            try {
+                localStorage.setItem(LOCAL_BOOKMARKS_KEY, JSON.stringify([...bookmarkedBookIds]));
+            } catch (e) { /* storage may be unavailable */ }
+        }
+
+        async function loadBookmarks() {
+            if (isGuest()) {
+                bookmarkedBookIds = new Set(readLocalBookmarks());
+            } else {
+                try {
+                    const snap = await getDocs(collection(db, 'users', currentUser.uid, 'bookmarks'));
+                    bookmarkedBookIds = new Set(snap.docs.map(d => d.id));
+                } catch (e) {
+                    console.warn("Could not load bookmarks", e);
+                    bookmarkedBookIds = new Set();
+                }
+            }
+            renderLibrary();
+        }
+
+        window.toggleBookmark = async function(bookId) {
+            const adding = !bookmarkedBookIds.has(bookId);
+            if (adding) bookmarkedBookIds.add(bookId); else bookmarkedBookIds.delete(bookId);
+
+            if (isGuest()) {
+                writeLocalBookmarks();
+            } else {
+                try {
+                    const ref = doc(db, 'users', currentUser.uid, 'bookmarks', bookId);
+                    if (adding) await setDoc(ref, { createdAt: Date.now() });
+                    else await deleteDoc(ref);
+                } catch (e) {
+                    // undo the change so the screen matches what is saved
+                    if (adding) bookmarkedBookIds.delete(bookId); else bookmarkedBookIds.add(bookId);
+                    showToast("Couldn't save bookmark: " + errText(e), "error");
+                    viewBookDetails(bookId);
+                    return;
+                }
+            }
+            showToast(adding ? "Added to bookmarks!" : "Removed from bookmarks", adding ? "success" : "info");
+            renderLibrary();
+            viewBookDetails(bookId);
+        };
+
+        // ---------------------------------------------------------------------
+        // Writer applications
+        // ---------------------------------------------------------------------
         window.submitWriterApplication = async function() {
-            if (!currentUser || currentUser.isAnonymous) {
+            if (isGuest()) {
                 showToast("Please sign in first!", "error");
                 toggleAuthModal();
                 return;
             }
             try {
-                const collRef = collection(db, 'artifacts', appId, 'public', 'data');
-                await addDoc(collRef, {
-                    type: 'writer_application',
+                await setDoc(doc(db, 'writerApplications', currentUser.uid), {
                     uid: currentUser.uid,
                     name: currentUser.displayName || 'Writer',
                     email: currentUser.email || '',
                     status: 'pending',
                     createdAt: Date.now()
                 });
-                showToast("Writer Application submitted to App Owner!", "success");
-            } catch (e) {
-                showToast("Application submitted locally", "info");
                 hasPendingApplication = true;
                 updateRoleUI();
+                showToast("Writer Application submitted to App Owner!", "success");
+            } catch (e) {
+                showToast("Couldn't submit application: " + errText(e), "error");
             }
         };
 
+        async function loadApplications() {
+            if (currentRole !== 'App Owner') return;
+            try {
+                const snap = await getDocs(collection(db, 'writerApplications'));
+                cachedApplications = snap.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .filter(a => a.status === 'pending');
+            } catch (e) {
+                console.warn("Could not load applications", e);
+                cachedApplications = [];
+            }
+            renderAdminApplications();
+        }
+
+        function renderAdminApplications() {
+            const list = document.getElementById('adminApplicationsList');
+            if (!list) return;
+
+            if (cachedApplications.length === 0) {
+                list.innerHTML = `<div class="text-center text-slate-500 text-xs py-4 bg-slate-950/50 rounded-xl">No pending applications.</div>`;
+                return;
+            }
+
+            list.innerHTML = cachedApplications.map(a => `
+                <div class="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between gap-2">
+                    <div class="overflow-hidden">
+                        <h5 class="text-xs font-bold text-slate-200 truncate">${esc(a.name)}</h5>
+                        <p class="text-[10px] text-slate-400 truncate">${esc(a.email)}</p>
+                    </div>
+                    <div class="flex gap-2 flex-shrink-0">
+                        <button onclick="rejectWriter('${esc(a.uid)}')" class="px-3 py-1.5 bg-red-950/40 hover:bg-red-900/60 text-red-400 border border-red-800/40 rounded-lg text-xs font-bold transition">
+                            Reject
+                        </button>
+                        <button onclick="approveWriter('${esc(a.uid)}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition">
+                            Approve
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        window.approveWriter = async function(uid) {
+            const application = cachedApplications.find(a => a.uid === uid) || {};
+            try {
+                await setDoc(doc(db, 'users', uid), {
+                    role: 'Verified Writer',
+                    email: application.email || '',
+                    name: application.name || 'Writer',
+                    updatedAt: Date.now()
+                }, { merge: true });
+                await deleteDoc(doc(db, 'writerApplications', uid));
+                showToast("Writer Approved!", "success");
+                await loadApplications();
+            } catch (e) {
+                showToast("Couldn't approve writer: " + errText(e), "error");
+            }
+        };
+
+        window.rejectWriter = async function(uid) {
+            try {
+                await deleteDoc(doc(db, 'writerApplications', uid));
+                showToast("Application rejected", "info");
+                await loadApplications();
+            } catch (e) {
+                showToast("Couldn't reject application: " + errText(e), "error");
+            }
+        };
+
+        // ---------------------------------------------------------------------
+        // Writer Studio: create / edit books, add chapters
+        // ---------------------------------------------------------------------
         window.createNewBook = async function() {
-            if (!currentUser || currentRole === 'Reader') return;
+            if (!canPublish()) {
+                showToast("Only approved writers can publish.", "error");
+                return;
+            }
             const title = document.getElementById('newBookTitle').value.trim();
             const author = document.getElementById('newBookAuthor').value.trim();
             const genre = document.getElementById('newBookGenre').value;
@@ -1229,22 +1469,27 @@
                 showToast("Title and Author are required", "error");
                 return;
             }
+            if (!isValidCoverUrl(cover)) {
+                showToast("Cover link must start with https://", "error");
+                return;
+            }
 
             try {
-                const collRef = collection(db, 'artifacts', appId, 'public', 'data');
-                await addDoc(collRef, {
-                    type: 'book',
+                await addDoc(collection(db, 'books'), {
                     title, author, genre, language, cover, description: desc,
                     ownerUid: currentUser.uid,
-                    chapters: [],
+                    chapterTitles: [],
+                    chapterCount: 0,
                     createdAt: Date.now()
                 });
                 showToast("Book published to Library!", "success");
                 document.getElementById('newBookTitle').value = '';
                 document.getElementById('newBookAuthor').value = '';
+                document.getElementById('newBookCover').value = '';
                 document.getElementById('newBookDesc').value = '';
+                await loadBooks(true);
             } catch (e) {
-                showToast("Book created locally", "info");
+                showToast("Couldn't publish book: " + errText(e), "error");
             }
         };
 
@@ -1252,9 +1497,9 @@
             const list = document.getElementById('studioBooksList');
             if (!list) return;
 
-            let myBooks = cachedBooks;
+            let myBooks = cachedBooks.filter(b => !isSample(b));
             if (currentRole !== 'App Owner') {
-                myBooks = cachedBooks.filter(b => b.ownerUid === currentUser?.uid);
+                myBooks = myBooks.filter(b => currentUser && b.ownerUid === currentUser.uid);
             }
 
             if (myBooks.length === 0) {
@@ -1263,32 +1508,98 @@
             }
 
             list.innerHTML = myBooks.map(b => `
-                <div class="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
-                    <div>
-                        <h4 class="text-xs font-bold text-white truncate">${b.title}</h4>
-                        <p class="text-[10px] text-slate-400">${b.genre} • ${b.chapters ? b.chapters.length : 0} Chapters</p>
+                <div class="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between gap-2">
+                    <div class="overflow-hidden">
+                        <h4 class="text-xs font-bold text-white truncate">${esc(b.title)}</h4>
+                        <p class="text-[10px] text-slate-400">${esc(b.genre)} • ${getChapterTitles(b).length} Chapters</p>
                     </div>
-                    <button onclick="openAddChapterModal('${b.id}')" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold transition">
-                        + Add Chap
-                    </button>
+                    <div class="flex gap-2 flex-shrink-0">
+                        <button onclick="openEditBookModal('${esc(b.id)}')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-bold transition">
+                            Edit
+                        </button>
+                        <button onclick="openAddChapterModal('${esc(b.id)}')" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold transition">
+                            + Add Chap
+                        </button>
+                    </div>
                 </div>
             `).join('');
         }
+
+        function fillSelect(selectId, values, selected) {
+            const select = document.getElementById(selectId);
+            select.innerHTML = values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+            select.value = values.includes(selected) ? selected : values[0];
+        }
+
+        function showModal(modalId) {
+            const modal = document.getElementById(modalId);
+            modal.classList.remove('hidden');
+            setTimeout(() => modal.classList.remove('opacity-0'), 10);
+        }
+
+        function hideModal(modalId) {
+            const modal = document.getElementById(modalId);
+            modal.classList.add('opacity-0');
+            setTimeout(() => modal.classList.add('hidden'), 300);
+        }
+
+        window.openEditBookModal = function(bookId) {
+            const book = cachedBooks.find(b => b.id === bookId);
+            if (!book || isSample(book)) return;
+            document.getElementById('editBookId').value = book.id;
+            document.getElementById('editBookTitle').value = book.title || '';
+            document.getElementById('editBookAuthor').value = book.author || '';
+            document.getElementById('editBookCover').value = book.cover || '';
+            document.getElementById('editBookDesc').value = book.description || '';
+            fillSelect('editBookGenre', GENRES_LIST.filter(g => g !== 'ALL'), book.genre);
+            fillSelect('editBookLanguage', LANGUAGES_LIST, book.language);
+            showModal('editBookModal');
+        };
+
+        window.closeEditBookModal = function() {
+            hideModal('editBookModal');
+        };
+
+        window.saveBookEdits = async function() {
+            const bookId = document.getElementById('editBookId').value;
+            const title = document.getElementById('editBookTitle').value.trim();
+            const author = document.getElementById('editBookAuthor').value.trim();
+            const genre = document.getElementById('editBookGenre').value;
+            const language = document.getElementById('editBookLanguage').value;
+            const cover = document.getElementById('editBookCover').value.trim();
+            const description = document.getElementById('editBookDesc').value.trim();
+
+            if (!title || !author) {
+                showToast("Title and Author are required", "error");
+                return;
+            }
+            if (!isValidCoverUrl(cover)) {
+                showToast("Cover link must start with https://", "error");
+                return;
+            }
+
+            try {
+                await updateDoc(doc(db, 'books', bookId), {
+                    title, author, genre, language, cover, description, updatedAt: Date.now()
+                });
+                showToast("Book updated!", "success");
+                closeEditBookModal();
+                await loadBooks(true);
+                if (currentViewBookId === bookId) viewBookDetails(bookId);
+            } catch (e) {
+                showToast("Couldn't update book: " + errText(e), "error");
+            }
+        };
 
         window.openAddChapterModal = function(bookId) {
             document.getElementById('draftBookId').value = bookId;
             document.getElementById('draftChapterTitle').value = '';
             document.getElementById('draftChapterContent').value = '';
-            
-            const modal = document.getElementById('addChapterModal');
-            modal.classList.remove('hidden');
-            setTimeout(() => modal.classList.remove('opacity-0'), 10);
+            showModal('addChapterModal');
         };
 
         window.closeAddChapterModal = function() {
-            const modal = document.getElementById('addChapterModal');
-            modal.classList.add('opacity-0');
-            setTimeout(() => modal.classList.add('hidden'), 300);
+            hideModal('addChapterModal');
         };
 
         window.saveChapter = async function() {
@@ -1300,50 +1611,41 @@
                 showToast("Title and content are required", "error");
                 return;
             }
-
-            const book = cachedBooks.find(b => b.id === bookId);
-            if (book) {
-                if (!book.chapters) book.chapters = [];
-                book.chapters.push({ title, content });
-                showToast("New Chapter Published!", "success");
-                closeAddChapterModal();
-                if (currentViewBookId === bookId) viewBookDetails(bookId);
+            if (content.length > MAX_CHAPTER_CHARS) {
+                showToast("This chapter is too long. Please split it into two chapters.", "error");
+                return;
             }
-        };
-
-        function renderAdminApplications() {
-            const list = document.getElementById('adminApplicationsList');
-            if (!list) return;
-
-            if (cachedApplications.length === 0) {
-                list.innerHTML = `<div class="text-center text-slate-500 text-xs py-4 bg-slate-950/50 rounded-xl">No pending applications.</div>`;
+            const book = cachedBooks.find(b => b.id === bookId);
+            if (!book || isSample(book)) {
+                showToast("Chapters can only be added to books you published.", "error");
                 return;
             }
 
-            list.innerHTML = cachedApplications.map(app => `
-                <div class="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
-                    <div>
-                        <h5 class="text-xs font-bold text-slate-200">${app.name}</h5>
-                        <p class="text-[10px] text-slate-400">${app.email}</p>
-                    </div>
-                    <button onclick="approveWriter('${app.id}', '${app.uid}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition">
-                        Approve
-                    </button>
-                </div>
-            `).join('');
-        }
-
-        window.approveWriter = async function(appDocId, uid) {
             try {
-                const userRef = doc(db, 'artifacts', appId, 'users', uid, 'profile');
-                await setDoc(userRef, { role: 'Verified Writer' }, { merge: true });
-                await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', appDocId));
-                showToast("Writer Approved!", "success");
+                const bookRef = doc(db, 'books', bookId);
+                await runTransaction(db, async (tx) => {
+                    const snap = await tx.get(bookRef);
+                    if (!snap.exists()) throw new Error('Book not found');
+                    const titles = Array.isArray(snap.data().chapterTitles) ? snap.data().chapterTitles.slice() : [];
+                    const index = titles.length;
+                    titles.push(title);
+                    tx.set(doc(db, 'books', bookId, 'chapters', chapterDocId(index)), {
+                        title, content, order: index, createdAt: Date.now()
+                    });
+                    tx.update(bookRef, { chapterTitles: titles, chapterCount: titles.length });
+                });
+                showToast("New Chapter Published!", "success");
+                closeAddChapterModal();
+                await loadBooks(true);
+                if (currentViewBookId === bookId) viewBookDetails(bookId);
             } catch (e) {
-                showToast("Approved writer state", "success");
+                showToast("Couldn't publish chapter: " + errText(e), "error");
             }
         };
 
+        // ---------------------------------------------------------------------
+        // Drawer, modals, navigation, toasts
+        // ---------------------------------------------------------------------
         window.toggleDrawer = function() {
             const drawer = document.getElementById('drawer');
             const overlay = document.getElementById('drawerOverlay');
@@ -1386,6 +1688,11 @@
             if (viewId === 'popular') {
                 document.getElementById('popularBooksGrid').innerHTML = document.getElementById('hotNovelsGrid').innerHTML;
             }
+            if (viewId === 'library') renderLibrary();
+            if (viewId === 'studio') {
+                renderStudioBooks();
+                loadApplications();
+            }
 
             // Bottom Nav Active highlight
             document.querySelectorAll('#bottomNav .nav-btn').forEach(btn => btn.classList.replace('text-purple-400', 'text-slate-400'));
@@ -1407,10 +1714,10 @@
             let color = 'bg-slate-800 text-white border-slate-700';
             if (type === 'success') color = 'bg-emerald-900/90 text-emerald-100 border-emerald-700';
             if (type === 'error') color = 'bg-rose-900/90 text-rose-100 border-rose-700';
-            
+
             toast.className = `p-3 rounded-xl border text-xs font-semibold shadow-xl flex items-center gap-2 transform transition-all duration-300 -translate-y-2 opacity-0 ${color}`;
-            toast.innerHTML = `<i class="fas fa-info-circle"></i> <span>${msg}</span>`;
-            
+            toast.innerHTML = `<i class="fas fa-info-circle"></i> <span>${esc(msg)}</span>`;
+
             container.appendChild(toast);
             setTimeout(() => toast.classList.remove('-translate-y-2', 'opacity-0'), 10);
             setTimeout(() => {
@@ -1419,12 +1726,24 @@
             }, 3000);
         }
 
-        window.onload = function() {
-            initAuth();
-            cachedBooks = SAMPLE_BOOKS;
-            renderHotNovels();
-            renderLatestReleases();
-        };
+        // ---------------------------------------------------------------------
+        // Start up
+        // ---------------------------------------------------------------------
+        onAuthStateChanged(auth, async (user) => {
+            currentUser = user;
+            currentRole = 'Reader';
+            hasPendingApplication = false;
+            if (user && !user.isAnonymous) await loadUserProfile(user);
+            updateAuthUI();
+            updateRoleUI();
+            await loadBookmarks();
+            renderStudioBooks();
+            if (currentRole === 'App Owner') loadApplications();
+            else if (currentRole === 'Reader') checkMyApplication();
+        });
+
+        document.getElementById('hotNovelsGrid').innerHTML = '<div class="col-span-full text-center py-10 text-slate-500 text-xs">Loading books...</div>';
+        loadBooks();
     </script>
 </body>
 </html>
