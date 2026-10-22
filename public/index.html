@@ -2271,7 +2271,13 @@
             const s = e.state;
             if (s && s.app === 1) restoreFromState(s);
             else if (bookIdFromHash()) openFromHash(); // a book link was typed or pasted into this tab
+            else if (location.hash === '' || location.hash === '#') { /* a plain "#" link was followed: stay on this screen */ }
             else navigate('home');
+        });
+        // Menu links use href="#" with their own onclick; following the "#" must not count as moving anywhere
+        document.addEventListener('click', (e) => {
+            const link = e.target && e.target.closest ? e.target.closest('a[href="#"]') : null;
+            if (link) e.preventDefault();
         });
         window.addEventListener('hashchange', () => { if (bookIdFromHash()) openFromHash(); });
         loadBooks().then(openFromHash);
