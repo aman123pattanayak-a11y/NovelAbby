@@ -173,6 +173,14 @@
                 <button onclick="filterGenre('Thriller')" class="genre-chip px-3.5 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 whitespace-nowrap border border-slate-700/60">Thriller</button>
             </div>
 
+            <!-- CONTINUE READING (shown only when the visitor has started a book on this device) -->
+            <section id="continueReadingSection" class="px-4 pt-3 hidden">
+                <h3 class="text-base font-extrabold text-white uppercase tracking-wider flex items-center gap-2 mb-3">
+                    CONTINUE READING <i class="fas fa-book-open text-purple-400"></i>
+                </h3>
+                <div id="continueReadingList" class="space-y-2.5"></div>
+            </section>
+
             <!-- HOT NOVEL Section (Novel Ping Style Grid) -->
             <section class="px-4 py-3">
                 <div class="flex justify-between items-center mb-3">
@@ -248,7 +256,7 @@
         <div id="view-reader" class="view-section hidden flex flex-col min-h-screen bg-slate-950 transition-colors duration-300">
             <!-- Reader Navbar -->
             <div class="glass-header sticky top-0 z-30 px-4 py-2.5 flex items-center justify-between">
-                <button onclick="navigate('book-detail')" class="text-slate-300 hover:text-white p-2 -ml-2 rounded-xl active:bg-slate-800">
+                <button onclick="goBack('book-detail')" class="text-slate-300 hover:text-white p-2 -ml-2 rounded-xl active:bg-slate-800">
                     <i class="fas fa-arrow-left"></i>
                 </button>
                 <div class="flex-1 text-center px-3 truncate">
@@ -702,6 +710,13 @@
         let hasPendingApplication = false;
         const chapterCache = new Map();
         let lastBooksFetch = 0;
+        let currentReaderBookId = null;
+        let currentReaderChapter = 0;
+        // Reading progress lives on this device only: { bookId: { read: [chapter numbers], last: chapter, frac: 0..1, t: time } }
+        const PROGRESS_KEY = 'novelabby_progress_v1';
+        let progressData = loadProgress();
+        let progressSaveTimer = null;
+        let readerScrollIgnoreUntil = 0;
         const DEFAULT_TITLE = document.title;
 
         const BOOKS_CACHE_KEY = 'novelabby_books_v2';
@@ -1061,6 +1076,7 @@
         }
 
         function renderAllBookViews() {
+            renderContinueReading();
             renderHotNovels();
             renderLatestReleases();
             renderStudioBooks();
@@ -1175,21 +1191,64 @@
             const isBookmarked = bookmarkedBookIds.has(book.id);
             const titles = getChapterTitles(book);
 
+            const prog = getProgress(book.id);
+            const total = titles.length;
+            const readSet = new Set(prog ? prog.read : []);
+            const readCount = titles.filter((_, i) => readSet.has(i)).length;
+            const pct = total ? Math.round(readCount / total * 100) : 0;
+            const target = resumeTarget(book, prog);
+
             const chaptersHtml = titles.length
-                ? titles.map((title, idx) => `
-                    <div onclick="openReaderForBook('${esc(book.id)}', ${idx})" class="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl flex justify-between items-center cursor-pointer transition group">
-                        <span class="text-xs font-bold text-slate-200 group-hover:text-purple-300 truncate pr-2">${esc(title)}</span>
-                        <i class="fas fa-chevron-right text-slate-600 text-xs group-hover:text-purple-400"></i>
-                    </div>
-                `).join('')
+                ? titles.map((title, idx) => {
+                    const isRead = readSet.has(idx);
+                    const isLast = !!prog && prog.last === idx && !isRead;
+                    const icon = isRead ? '<i class="fas fa-circle-check text-emerald-400 text-sm mr-2.5 flex-shrink-0"></i>'
+                        : isLast ? '<i class="fas fa-circle-play text-purple-400 text-sm mr-2.5 flex-shrink-0"></i>'
+                        : '<i class="far fa-circle text-slate-700 text-sm mr-2.5 flex-shrink-0"></i>';
+                    const rightSide = isLast
+                        ? '<span class="text-[9px] font-bold text-purple-300 bg-purple-950/80 border border-purple-800/40 px-2 py-0.5 rounded flex-shrink-0">CONTINUE</span>'
+                        : '<i class="fas fa-chevron-right text-slate-600 text-xs group-hover:text-purple-400"></i>';
+                    return `
+                    <div onclick="openReaderForBook('${esc(book.id)}', ${idx})" class="p-3 bg-slate-900 hover:bg-slate-800 border ${isLast ? 'border-purple-600/50' : 'border-slate-800'} rounded-xl flex justify-between items-center cursor-pointer transition group">
+                        <span class="flex items-center overflow-hidden pr-2">
+                            ${icon}
+                            <span class="text-xs font-bold ${isRead ? 'text-slate-500' : 'text-slate-200'} group-hover:text-purple-300 truncate">${esc(title)}</span>
+                        </span>
+                        ${rightSide}
+                    </div>`;
+                }).join('')
                 : `<div class="text-xs text-slate-500 py-3">No chapters published yet.</div>`;
+
+            let startLabel = 'Start Reading Now';
+            let startAction = `openReaderForBook('${esc(book.id)}', 0)`;
+            if (target && target.finished) {
+                startLabel = 'Read Again From the Start';
+                startAction = `restartBook('${esc(book.id)}')`;
+            } else if (target) {
+                startLabel = 'Continue · ' + (titles[target.idx] || '');
+                startAction = `openReaderForBook('${esc(book.id)}', ${target.idx})`;
+            }
+
+            let progressHtml = '';
+            if (prog && total && (readCount > 0 || prog.last !== null)) {
+                const lastTitle = (prog.last !== null && titles[prog.last] !== undefined) ? titles[prog.last] : '';
+                progressHtml = `
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
+                        <div class="flex justify-between items-center text-[11px] font-semibold mb-2">
+                            <span class="text-slate-200">${readCount} of ${total} chapter${total === 1 ? '' : 's'} read</span>
+                            <span class="text-purple-400">${pct}%</span>
+                        </div>
+                        <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full bg-purple-500 rounded-full" style="width:${pct}%"></div></div>
+                        ${lastTitle ? `<p class="text-[10px] text-slate-400 mt-2 truncate">Last read: <span class="text-slate-300">${esc(lastTitle)}</span></p>` : ''}
+                    </div>`;
+            }
 
             const view = document.getElementById('view-book-detail');
             view.innerHTML = `
                 <div class="relative h-60 bg-slate-900">
                     <img src="${coverSrc(book)}" alt="" onerror="coverFallback(this)" class="w-full h-full object-cover opacity-30 blur-md">
                     <div class="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/60 to-transparent"></div>
-                    <button onclick="navigate('home')" class="absolute top-4 left-4 w-9 h-9 rounded-xl bg-black/60 backdrop-blur text-white flex items-center justify-center z-10">
+                    <button onclick="goBack('home')" class="absolute top-4 left-4 w-9 h-9 rounded-xl bg-black/60 backdrop-blur text-white flex items-center justify-center z-10">
                         <i class="fas fa-arrow-left"></i>
                     </button>
                     <div class="absolute -bottom-12 left-5 flex gap-4 items-end z-10 w-full pr-8">
@@ -1203,17 +1262,21 @@
                 </div>
 
                 <div class="pt-16 px-5 pb-8 space-y-6">
-                    <div class="flex gap-3">
-                        <button onclick="openReaderForBook('${esc(book.id)}', 0)" class="flex-1 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl shadow-lg shadow-purple-600/30 text-xs transition">
-                            Start Reading Now
+                    <div class="space-y-2.5">
+                        <button onclick="${startAction}" class="w-full py-3 px-4 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl shadow-lg shadow-purple-600/30 text-xs transition truncate">
+                            ${esc(startLabel)}
                         </button>
-                        <button onclick="toggleBookmark('${esc(book.id)}')" class="px-4 py-3 bg-slate-900 border border-slate-800 ${isBookmarked ? 'text-amber-400' : 'text-slate-400'} rounded-xl text-xs font-bold transition">
-                            <i class="fas fa-bookmark mr-1"></i> ${isBookmarked ? 'Bookmarked' : 'Bookmark'}
-                        </button>
-                        <button onclick="shareBook('${esc(book.id)}')" class="px-4 py-3 bg-slate-900 border border-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-bold transition">
-                            <i class="fas fa-share-nodes mr-1"></i> Share
-                        </button>
+                        <div class="flex gap-3">
+                            <button onclick="toggleBookmark('${esc(book.id)}')" class="flex-1 py-3 bg-slate-900 border border-slate-800 ${isBookmarked ? 'text-amber-400' : 'text-slate-400'} rounded-xl text-xs font-bold transition">
+                                <i class="fas fa-bookmark mr-1"></i> ${isBookmarked ? 'Bookmarked' : 'Bookmark'}
+                            </button>
+                            <button onclick="shareBook('${esc(book.id)}')" class="flex-1 py-3 bg-slate-900 border border-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-bold transition">
+                                <i class="fas fa-share-nodes mr-1"></i> Share
+                            </button>
+                        </div>
                     </div>
+
+                    ${progressHtml}
 
                     <div>
                         <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Synopsis</h3>
@@ -1223,12 +1286,136 @@
                     <div>
                         <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Chapters</h3>
                         <div id="bookDetailChaptersList" class="space-y-2">${chaptersHtml}</div>
+                        ${prog ? `<button onclick="clearProgress('${esc(book.id)}')" class="mt-4 text-[10px] text-slate-500 hover:text-slate-300 underline">Clear my reading progress</button>` : ''}
                     </div>
                 </div>
             `;
             navigate('book-detail');
             setBookLink(book);
         };
+
+        // ---------------------------------------------------------------------
+        // Reading progress (kept on this device)
+        // ---------------------------------------------------------------------
+        function loadProgress() {
+            const clean = {};
+            try {
+                const raw = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}');
+                if (raw && typeof raw === 'object') {
+                    Object.keys(raw).forEach(id => {
+                        const p = raw[id];
+                        if (!p || typeof p !== 'object') return;
+                        clean[id] = {
+                            read: Array.isArray(p.read) ? p.read.filter(n => Number.isInteger(n) && n >= 0) : [],
+                            last: Number.isInteger(p.last) && p.last >= 0 ? p.last : null,
+                            frac: typeof p.frac === 'number' && p.frac >= 0 && p.frac <= 1 ? p.frac : 0,
+                            t: typeof p.t === 'number' ? p.t : 0
+                        };
+                    });
+                }
+            } catch (e) { /* unreadable or unavailable: start fresh */ }
+            return clean;
+        }
+
+        function persistProgress() {
+            try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(progressData)); } catch (e) { /* storage may be unavailable */ }
+        }
+
+        function persistProgressSoon() {
+            if (progressSaveTimer) return;
+            progressSaveTimer = setTimeout(() => { progressSaveTimer = null; persistProgress(); }, 600);
+        }
+
+        function getProgress(bookId) {
+            return progressData[bookId] || null;
+        }
+
+        function updateProgress(bookId, change) {
+            const p = progressData[bookId] || (progressData[bookId] = { read: [], last: null, frac: 0, t: 0 });
+            change(p);
+            p.t = Date.now();
+            persistProgress();
+        }
+
+        function markChapterRead(bookId, index) {
+            updateProgress(bookId, p => { if (!p.read.includes(index)) p.read.push(index); });
+        }
+
+        // Where "Continue" should take the reader (null = never started)
+        function resumeTarget(book, prog) {
+            const total = getChapterTitles(book).length;
+            if (!prog || prog.last === null || !total || prog.last >= total) return null;
+            if (prog.read.includes(prog.last)) {
+                if (prog.last + 1 < total) return { idx: prog.last + 1 };
+                return { idx: 0, finished: true };
+            }
+            return { idx: prog.last };
+        }
+
+        function onMainScroll() {
+            const reader = document.getElementById('view-reader');
+            if (!reader || reader.classList.contains('hidden') || !currentReaderBookId) return;
+            if (Date.now() < readerScrollIgnoreUntil) return;
+            const sc = document.getElementById('mainContent');
+            const max = sc.scrollHeight - sc.clientHeight;
+            if (!(max > 0)) return;
+            const p = progressData[currentReaderBookId];
+            if (!p || p.last !== currentReaderChapter) return;
+            const frac = Math.min(1, Math.max(0, sc.scrollTop / max));
+            p.frac = frac;
+            p.t = Date.now();
+            if (frac >= 0.92 && !p.read.includes(currentReaderChapter)) p.read.push(currentReaderChapter);
+            persistProgressSoon();
+        }
+
+        window.clearProgress = function(bookId) {
+            delete progressData[bookId];
+            persistProgress();
+            viewBookDetails(bookId);
+        };
+
+        window.restartBook = function(bookId) {
+            delete progressData[bookId];
+            persistProgress();
+            openReaderForBook(bookId, 0);
+        };
+
+        function renderContinueReading() {
+            const section = document.getElementById('continueReadingSection');
+            const list = document.getElementById('continueReadingList');
+            if (!section || !list) return;
+            const items = Object.keys(progressData)
+                .map(id => ({ id, p: progressData[id], book: findBook(id) }))
+                .filter(x => x.book && x.p && resumeTarget(x.book, x.p) && !resumeTarget(x.book, x.p).finished)
+                .sort((a, b) => (b.p.t || 0) - (a.p.t || 0))
+                .slice(0, 3);
+            if (!items.length) {
+                section.classList.add('hidden');
+                list.innerHTML = '';
+                return;
+            }
+            section.classList.remove('hidden');
+            list.innerHTML = items.map(({ id, p, book }) => {
+                const titles = getChapterTitles(book);
+                const total = titles.length;
+                const target = resumeTarget(book, p);
+                const readCount = titles.filter((_, i) => p.read.includes(i)).length;
+                const pct = Math.round(readCount / total * 100);
+                return `
+                <div onclick="viewBookDetails('${esc(id)}')" class="p-3 bg-slate-900 border border-slate-800/80 hover:border-purple-500/40 rounded-xl flex items-center gap-3 cursor-pointer transition group">
+                    <div class="w-10 h-14 bg-slate-800 rounded-lg overflow-hidden flex-shrink-0">
+                        <img src="${coverSrc(book)}" alt="" onerror="coverFallback(this)" class="w-full h-full object-cover">
+                    </div>
+                    <div class="flex-1 overflow-hidden">
+                        <h4 class="text-xs font-bold text-slate-200 group-hover:text-purple-300 transition truncate">${esc(book.title)}</h4>
+                        <p class="text-[10px] text-purple-300 truncate">Continue: ${esc(titles[target.idx] || '')}</p>
+                        <div class="h-1 bg-slate-800 rounded-full overflow-hidden mt-1.5"><div class="h-full bg-purple-500 rounded-full" style="width:${pct}%"></div></div>
+                        <p class="text-[9px] text-slate-500 mt-1">${readCount} of ${total} chapters read</p>
+                    </div>
+                    <i class="fas fa-chevron-right text-slate-600 text-xs group-hover:text-purple-400"></i>
+                </div>`;
+            }).join('');
+        }
 
         // ---------------------------------------------------------------------
         // Book links: https://your-site/#book=BOOK_ID opens that book directly
@@ -1242,13 +1429,71 @@
         }
 
         function setBookLink(book) {
-            try { history.replaceState(null, '', bookShareUrl(book.id)); } catch (e) { /* not allowed here; ignore */ }
             document.title = book.title + ' · NovelAbby';
         }
 
         function clearBookLink() {
-            try { if (location.hash) history.replaceState(null, '', siteBaseUrl()); } catch (e) { /* ignore */ }
             document.title = DEFAULT_TITLE;
+        }
+
+        // ---------------------------------------------------------------------
+        // Back button: every screen the visitor opens is a step in the browser history,
+        // so Back returns to the previous screen instead of leaving the site.
+        // ---------------------------------------------------------------------
+        function viewKey(s) {
+            return s.v + '|' + (s.b || '') + '|' + (s.c === undefined ? '' : s.c);
+        }
+
+        function syncHistory(viewId) {
+            const view = viewId === 'book-detail' ? { v: viewId, b: currentViewBookId }
+                : viewId === 'reader' ? { v: viewId, b: currentReaderBookId, c: currentReaderChapter }
+                : { v: viewId };
+            const url = (view.b && (viewId === 'book-detail' || viewId === 'reader')) ? bookShareUrl(view.b) : siteBaseUrl();
+            try {
+                const cur = history.state;
+                const mine = !!(cur && cur.app === 1);
+                if (mine && viewKey(cur) === viewKey(view)) {
+                    // Already on this screen (for example we just came back to it): only tidy the address
+                    if (location.href !== url) history.replaceState(cur, '', url);
+                    return;
+                }
+                const i = mine ? cur.i : 0;
+                if (!mine || (cur.v === 'reader' && view.v === 'reader')) {
+                    // Next/previous chapter, or a link typed into this tab: reuse the current step
+                    history.replaceState({ app: 1, i, ...view }, '', url);
+                } else {
+                    history.pushState({ app: 1, i: i + 1, ...view }, '', url);
+                }
+            } catch (e) { /* history not available here; the site still works without it */ }
+        }
+
+        window.goBack = function(fallbackView) {
+            let canGoBack = false;
+            try { canGoBack = !!(history.state && history.state.app === 1 && history.state.i > 0); } catch (e) { /* ignore */ }
+            if (canGoBack) history.back();
+            else navigate(fallbackView);
+        };
+
+        function closeOverlays() {
+            const drawer = document.getElementById('drawer');
+            if (drawer && !drawer.classList.contains('-translate-x-full')) toggleDrawer();
+            ['authModal', 'addChapterModal', 'editBookModal'].forEach(id => {
+                const m = document.getElementById(id);
+                if (m && !m.classList.contains('hidden')) {
+                    m.classList.add('opacity-0');
+                    m.classList.add('hidden');
+                }
+            });
+        }
+
+        function restoreFromState(s) {
+            if (s.v === 'book-detail' && s.b && findBook(s.b)) viewBookDetails(s.b);
+            else if (s.v === 'reader' && s.b && findBook(s.b)) openReaderForBook(s.b, s.c || 0);
+            else navigate(s.v && s.v !== 'book-detail' && s.v !== 'reader' ? s.v : 'home');
+        }
+
+        function tidyAddress() {
+            try { history.replaceState(history.state, '', siteBaseUrl()); } catch (e) { /* ignore */ }
         }
 
         function bookIdFromHash() {
@@ -1268,9 +1513,11 @@
             }
             if (!book) {
                 showToast("Sorry, that book could not be found.", "error");
-                clearBookLink();
+                tidyAddress();
                 return;
             }
+            const shown = document.getElementById('view-book-detail');
+            if (currentViewBookId === book.id && shown && !shown.classList.contains('hidden')) return;
             viewBookDetails(book.id);
         }
 
@@ -1344,11 +1591,27 @@
             btnPrev.onclick = () => openReaderForBook(bookId, chapterIndex - 1);
 
             btnNext.disabled = chapterIndex === titles.length - 1;
-            btnNext.onclick = () => openReaderForBook(bookId, chapterIndex + 1);
+            btnNext.onclick = () => { markChapterRead(bookId, chapterIndex); openReaderForBook(bookId, chapterIndex + 1); };
 
             document.getElementById('readerSettingsPanel').classList.add('hidden');
+
+            // Pick up where the reader stopped, but only inside the chapter they were last reading and had not finished
+            const before = getProgress(book.id);
+            const resumeFrac = (before && before.last === chapterIndex && !before.read.includes(chapterIndex) && before.frac > 0.02) ? before.frac : 0;
+            updateProgress(book.id, p => { p.last = chapterIndex; p.frac = resumeFrac; });
+
+            currentReaderBookId = book.id;
+            currentReaderChapter = chapterIndex;
             navigate('reader');
             document.getElementById('readerContent').scrollTop = 0;
+
+            readerScrollIgnoreUntil = Date.now() + 400;
+            setTimeout(() => {
+                const sc = document.getElementById('mainContent');
+                const max = sc.scrollHeight - sc.clientHeight;
+                if (resumeFrac > 0 && max > 0) sc.scrollTop = resumeFrac * max;
+                if (max < 40) markChapterRead(book.id, chapterIndex); // a short chapter (like a poem) is fully on screen already
+            }, 80);
         };
 
         window.toggleReaderSettings = function() {
@@ -1763,6 +2026,7 @@
 
             document.getElementById('mainContent').scrollTop = 0;
 
+            if (viewId === 'home') renderContinueReading();
             if (viewId === 'genres') renderGenresView();
             if (viewId === 'popular') {
                 document.getElementById('popularBooksGrid').innerHTML = document.getElementById('hotNovelsGrid').innerHTML;
@@ -1785,6 +2049,8 @@
             } else {
                 document.getElementById('bottomNav').classList.remove('hidden');
             }
+
+            syncHistory(viewId);
         };
 
         function showToast(msg, type = 'info') {
@@ -1824,6 +2090,16 @@
         });
 
         document.getElementById('hotNovelsGrid').innerHTML = '<div class="col-span-full text-center py-10 text-slate-500 text-xs">Loading books...</div>';
+        document.getElementById('mainContent').addEventListener('scroll', onMainScroll, { passive: true });
+        window.addEventListener('pagehide', persistProgress);
+        try { history.replaceState({ app: 1, i: 0, v: 'home' }, ''); } catch (e) { /* ignore */ }
+        window.addEventListener('popstate', (e) => {
+            closeOverlays();
+            const s = e.state;
+            if (s && s.app === 1) restoreFromState(s);
+            else if (bookIdFromHash()) openFromHash(); // a book link was typed or pasted into this tab
+            else navigate('home');
+        });
         window.addEventListener('hashchange', () => { if (bookIdFromHash()) openFromHash(); });
         loadBooks().then(openFromHash);
     </script>
