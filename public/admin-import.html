@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>NovelAbby Admin - Import Books</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+<main class="max-w-2xl mx-auto p-4 space-y-4">
+  <h1 class="text-xl font-bold">NovelAbby - Import books</h1>
+
+  <!-- Sign in (shares the sign-in you already use on NovelAbby when this page is on the same site) -->
+  <section class="bg-white rounded-xl shadow p-4 space-y-2">
+    <div id="authStatus" class="text-sm text-slate-600">Checking sign-in...</div>
+    <div id="loginForm" class="hidden space-y-2">
+      <input id="email" type="email" placeholder="Email" class="w-full border rounded p-2">
+      <input id="password" type="password" placeholder="Password" class="w-full border rounded p-2">
+      <div class="flex gap-2">
+        <button id="btnEmail" class="flex-1 bg-slate-800 text-white rounded p-2">Sign in</button>
+        <button id="btnGoogle" class="flex-1 border rounded p-2">Google</button>
+      </div>
+    </div>
+    <button id="btnOut" class="hidden text-sm underline">Sign out</button>
+  </section>
+
+  <div id="app" class="hidden space-y-4">
+
+    <!-- Book details -->
+    <section class="bg-white rounded-xl shadow p-4 space-y-2">
+      <h2 class="font-semibold">1. Book details</h2>
+      <input id="bTitle" placeholder="Book title" class="w-full border rounded p-2">
+      <input id="bAuthor" placeholder="Author" class="w-full border rounded p-2">
+      <select id="bGenre" class="w-full border rounded p-2"></select>
+      <select id="bLang" class="w-full border rounded p-2"></select>
+      <input id="bCover" placeholder="Cover image link (https://..., optional)" class="w-full border rounded p-2">
+      <textarea id="bDesc" rows="3" placeholder="Short description (optional)" class="w-full border rounded p-2 text-sm"></textarea>
+      <input id="bSource" placeholder="Source link for credit (optional, added to the description)" class="w-full border rounded p-2 text-sm">
+    </section>
+
+    <!-- Get the text -->
+    <section class="bg-white rounded-xl shadow p-4 space-y-3">
+      <h2 class="font-semibold">2. Get the text</h2>
+      <div class="flex gap-2 text-sm">
+        <button data-tab="paste" class="flex-1 rounded p-2 border bg-slate-800 text-white">Paste</button>
+        <button data-tab="wiki" class="flex-1 rounded p-2 border">Wikisource</button>
+        <button data-tab="gb" class="flex-1 rounded p-2 border">Gutenberg</button>
+      </div>
+
+      <div data-panel="paste" class="space-y-2">
+        <textarea id="pasteBox" rows="8" placeholder="Paste the whole book here, or load a .txt file below" class="w-full border rounded p-2 text-sm"></textarea>
+        <input id="fileIn" type="file" accept=".txt,text/plain" class="text-sm">
+        <input id="marker" placeholder="Optional: chapter marker, e.g. ###  (lines starting with it become chapter titles)" class="w-full border rounded p-2 text-sm">
+        <p class="text-xs text-slate-500">Lines like "Chapter 1", "CHAPTER I", "Chapter One", "অধ্যায় ১" and "পরিচ্ছেদ ২" are detected automatically.</p>
+        <button id="btnSplit" class="w-full bg-slate-800 text-white rounded p-2">Split into chapters</button>
+      </div>
+
+      <div data-panel="wiki" class="hidden space-y-2">
+        <input id="wsUrl" placeholder="https://bn.wikisource.org/wiki/..." class="w-full border rounded p-2 text-sm">
+        <p class="text-xs text-slate-500">Use the book's main page. If it links to chapter subpages, each one becomes a chapter.</p>
+        <button id="btnWiki" class="w-full bg-slate-800 text-white rounded p-2">Fetch from Wikisource</button>
+      </div>
+
+      <div data-panel="gb" class="hidden space-y-2">
+        <input id="gbId" inputmode="numeric" placeholder="Gutenberg book number, e.g. 1342" class="w-full border rounded p-2 text-sm">
+        <p class="text-xs text-slate-500">The number is at the end of the book's gutenberg.org/ebooks/ link.</p>
+        <button id="btnGb" class="w-full bg-slate-800 text-white rounded p-2">Fetch from Gutenberg</button>
+      </div>
+
+      <div id="status" class="text-sm text-slate-600"></div>
+    </section>
+
+    <!-- Preview and save -->
+    <section id="previewBox" class="hidden bg-white rounded-xl shadow p-4 space-y-2">
+      <div class="flex justify-between items-center">
+        <h2 class="font-semibold">3. Check and save</h2>
+        <span id="previewCount" class="text-sm text-slate-500"></span>
+      </div>
+      <p class="text-xs text-slate-500">Edit a title, or tap &#10005; to drop a chapter you don't want. Chapters are saved in this order.</p>
+      <div id="chapList" class="space-y-1 max-h-96 overflow-y-auto"></div>
+      <button id="btnSave" class="w-full bg-emerald-600 text-white rounded p-2 font-semibold">Publish to NovelAbby</button>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, collection, addDoc, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+// Same Firebase project as NovelAbby (these values are public by design)
+const firebaseConfig = {
+  apiKey: "AIzaSyA0gNx_xAE-RBUrAEMwyTsvDPC-MOy50_w",
+  authDomain: "novelabby-cb5b1.firebaseapp.com",
+  projectId: "novelabby-cb5b1",
+  storageBucket: "novelabby-cb5b1.firebasestorage.app",
+  messagingSenderId: "612323971027",
+  appId: "1:612323971027:web:4db6738b6c2b7330106926",
+  measurementId: "G-31WCZRNX8T"
+};
+// Same owner rule as index.html: a verified login email from this list
+const OWNER_EMAILS = ['aman123pattanayak@gmail.com'];
+
+// Same lists the Writer Studio uses
+const GENRES = ['Scripture', 'Poetry', 'Romance', 'Mystery', 'Fantasy', 'Thriller', 'Action', 'Sci-Fi', 'Horror', 'Drama', 'Historical', 'Adventure'];
+const LANGUAGES = ['Bengali', 'English', 'Bilingual'];
+const BOOKS_CACHE_KEY = 'novelabby_books_v2'; // the site's 5-minute book list cache
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const $ = (id) => document.getElementById(id);
+function setStatus(msg, isErr) {
+  const s = $('status');
+  s.textContent = msg;
+  s.className = 'text-sm ' + (isErr ? 'text-red-600' : 'text-slate-600');
+}
+async function run(fn) {
+  try { await fn(); } catch (e) { setStatus(errText(e), true); }
+}
+function errText(e) {
+  const code = e && e.code ? String(e.code) : '';
+  if (code.includes('permission-denied')) return "Permission denied. Sign in with your owner account (verified email).";
+  return (e && e.message) ? e.message : String(e);
+}
+function chapterDocId(index) { return String(index).padStart(4, '0'); }
+function isValidCoverUrl(url) { return !url || /^(https?:\/\/|\/)/i.test(url); }
+
+// <SPLITTER>
+const MAX_CHAPTER_CHARS = 150000; // same limit as the Writer Studio
+const EN_HEAD = /^(chapter|book|part|canto|section)\s+(\S+)/i;
+const NUM_WORD = /^(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/i;
+const BN_HEAD = /^(অধ্যায়|পরিচ্ছেদ|পর্ব|খণ্ড|সর্গ|কাণ্ড)(\s|[০-৯0-9]|$)/;
+
+function isHeadingLine(t) {
+  if (!t || t.length > 90) return false;
+  const m = t.match(EN_HEAD);
+  if (m) {
+    const n = m[2];
+    if (/^\d+/.test(n) || /^[IVXLCDM]+\b/.test(n) || NUM_WORD.test(n)) return true;
+  }
+  return BN_HEAD.test(t);
+}
+
+// Break one oversized paragraph (e.g. a poem with no blank lines) at line breaks
+function breakLong(p, size) {
+  if (p.length <= size) return [p];
+  const out = [];
+  let buf = '';
+  for (const line of p.split('\n')) {
+    if (line.length > size) {
+      if (buf) { out.push(buf); buf = ''; }
+      for (let i = 0; i < line.length; i += size) out.push(line.slice(i, i + size));
+      continue;
+    }
+    if (buf && buf.length + line.length + 1 > size) { out.push(buf); buf = ''; }
+    buf += (buf ? '\n' : '') + line;
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+function chunkByParagraphs(text, size) {
+  const paras = text.split(/\n{2,}/).flatMap((p) => breakLong(p, size));
+  const out = [];
+  let buf = '';
+  for (const p of paras) {
+    if (buf && buf.length + p.length > size) { out.push(buf.trim()); buf = ''; }
+    buf += p + '\n\n';
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out.map((t, i) => ({ title: 'Part ' + (i + 1), text: t }));
+}
+
+function splitChapters(raw, customPrefix) {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const chapters = [];
+  let cur = { title: 'Front matter', body: [] };
+  let sawHeading = false;
+  for (const line of text.split('\n')) {
+    const t = line.trim();
+    let title = null;
+    if (t && customPrefix && t.startsWith(customPrefix)) title = t.slice(customPrefix.length).trim() || t;
+    else if (isHeadingLine(t)) title = t;
+    if (title) {
+      chapters.push(cur);
+      cur = { title, body: [] };
+      sawHeading = true;
+    } else {
+      cur.body.push(line);
+    }
+  }
+  chapters.push(cur);
+  if (!sawHeading) return chunkByParagraphs(text.trim(), 8000);
+  // Drop empty chapters (e.g. a table of contents that only lists headings)
+  return chapters
+    .map((c) => ({ title: c.title, text: c.body.join('\n').trim() }))
+    .filter((c) => c.text.length >= 40);
+}
+
+// Chapters longer than the site's limit are cut into "Title (1)", "Title (2)", ...
+function limitChapterSize(list, max) {
+  const out = [];
+  for (const c of list) {
+    if (c.text.length <= max) { out.push(c); continue; }
+    const parts = chunkByParagraphs(c.text, Math.floor(max * 0.9));
+    parts.forEach((p, i) => out.push({ title: c.title + ' (' + (i + 1) + ')', text: p.text }));
+  }
+  return out;
+}
+// </SPLITTER>
+
+// ---------- preview ----------
+let draft = [];
+let extraParts = 0;
+function setDraft(list) {
+  draft = limitChapterSize(list, MAX_CHAPTER_CHARS);
+  extraParts = draft.length - list.length;
+  renderPreview();
+}
+function doneMessage(verb) {
+  return verb + ' ' + draft.length + ' chapters.' +
+    (extraParts > 0 ? ' Some long chapters were cut into parts to stay under the site limit.' : '') +
+    ' Check them below.';
+}
+function renderPreview() {
+  const box = $('chapList');
+  box.replaceChildren();
+  draft.forEach((c, i) => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2';
+    const num = document.createElement('span');
+    num.className = 'text-xs text-slate-400 w-6 text-right';
+    num.textContent = String(i + 1);
+    const inp = document.createElement('input');
+    inp.value = c.title;
+    inp.className = 'flex-1 min-w-0 border rounded p-1 text-sm';
+    inp.oninput = () => { c.title = inp.value; };
+    const info = document.createElement('span');
+    info.textContent = Math.round(c.text.length / 1000) + 'k chars';
+    info.className = 'text-xs whitespace-nowrap text-slate-500';
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.className = 'px-2 text-red-600';
+    del.onclick = () => { draft.splice(i, 1); renderPreview(); };
+    row.append(num, inp, info, del);
+    box.append(row);
+  });
+  $('previewBox').classList.toggle('hidden', draft.length === 0);
+  $('previewCount').textContent = draft.length + ' chapters';
+}
+
+function fillMeta(meta) {
+  if (meta.title && !$('bTitle').value.trim()) $('bTitle').value = meta.title;
+  if (meta.author && !$('bAuthor').value.trim()) $('bAuthor').value = meta.author;
+  if (meta.source && !$('bSource').value.trim()) $('bSource').value = meta.source;
+  if (meta.lang) $('bLang').value = meta.lang;
+}
+
+// dropdowns
+$('bGenre').innerHTML = '<option value="">Choose a genre</option>' + GENRES.map((g) => '<option>' + g + '</option>').join('');
+$('bLang').innerHTML = LANGUAGES.map((l) => '<option>' + l + '</option>').join('');
+
+// ---------- Option 1: paste / .txt ----------
+$('fileIn').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $('pasteBox').value = await f.text();
+  fillMeta({ title: f.name.replace(/\.txt$/i, '') });
+};
+$('btnSplit').onclick = () => run(async () => {
+  const t = $('pasteBox').value;
+  if (!t.trim()) throw new Error('Paste the book text first.');
+  setDraft(splitChapters(t, $('marker').value.trim()));
+  setStatus(doneMessage('Found'));
+});
+
+// ---------- Option 2a: Wikisource ----------
+function htmlToText(html) {
+  const dom = new DOMParser().parseFromString(html, 'text/html');
+  dom.querySelectorAll('style,script,.mw-editsection,sup.reference,.noprint,.ws-noexport,#toc,.toc').forEach((e) => e.remove());
+  dom.querySelectorAll('br').forEach((b) => b.replaceWith('\n'));
+  dom.querySelectorAll('p,div,li,h1,h2,h3,h4,h5,h6,dd,dt').forEach((e) => e.append('\n\n'));
+  return (dom.body.textContent || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+async function wikiApi(host, params) {
+  const qs = new URLSearchParams({ format: 'json', formatversion: '2', origin: '*', ...params });
+  const res = await fetch('https://' + host + '/w/api.php?' + qs);
+  if (!res.ok) throw new Error('Wikisource returned status ' + res.status);
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.info || 'Wikisource error');
+  return data;
+}
+async function wikiPageHtml(host, title) {
+  const d = await wikiApi(host, { action: 'parse', page: title, prop: 'text', redirects: '1', disableeditsection: '1' });
+  return d.parse.text;
+}
+$('btnWiki').onclick = () => run(async () => {
+  const input = $('wsUrl').value.trim();
+  let u;
+  try { u = new URL(input); } catch { throw new Error('Paste a full Wikisource page link.'); }
+  if (!u.hostname.endsWith('wikisource.org')) throw new Error('That is not a Wikisource link.');
+  const title = u.searchParams.get('title') || decodeURIComponent(u.pathname.replace(/^\/wiki\//, '')).replace(/_/g, ' ');
+  setStatus('Fetching ' + title + '...');
+  const html = await wikiPageHtml(u.hostname, title);
+  const dom = new DOMParser().parseFromString(html, 'text/html');
+
+  // Chapter subpages, in the order the book's contents list them
+  const seen = new Set();
+  const subs = [];
+  dom.querySelectorAll('a[href^="/wiki/"]').forEach((a) => {
+    if (a.classList.contains('new')) return;
+    let path;
+    try { path = decodeURIComponent(a.getAttribute('href').slice(6).split('#')[0]).replace(/_/g, ' '); } catch { return; }
+    if (path.startsWith(title + '/') && !seen.has(path)) { seen.add(path); subs.push(path); }
+  });
+
+  let list = [];
+  if (subs.length === 0) {
+    list = splitChapters(htmlToText(html), $('marker').value.trim());
+  } else {
+    const pages = subs.slice(0, 300);
+    for (let i = 0; i < pages.length; i++) {
+      setStatus('Fetching chapter ' + (i + 1) + ' of ' + pages.length + '...');
+      const text = htmlToText(await wikiPageHtml(u.hostname, pages[i]));
+      if (text) list.push({ title: pages[i].slice(title.length + 1), text });
+    }
+  }
+  fillMeta({ title: title.split('/')[0], source: input, lang: u.hostname.startsWith('bn.') ? 'Bengali' : u.hostname.startsWith('en.') ? 'English' : '' });
+  setDraft(list);
+  setStatus(doneMessage('Fetched'));
+});
+
+// ---------- Option 2b: Project Gutenberg ----------
+$('btnGb').onclick = () => run(async () => {
+  const id = $('gbId').value.replace(/\D/g, '');
+  if (!id) throw new Error('Enter the Gutenberg book number, e.g. 1342.');
+  setStatus('Fetching book ' + id + '...');
+  const target = 'https://www.gutenberg.org/cache/epub/' + id + '/pg' + id + '.txt';
+  // Gutenberg does not allow direct browser requests, so this goes through a public relay
+  const res = await fetch('https://api.allorigins.win/raw?url=' + encodeURIComponent(target));
+  if (!res.ok) throw new Error('Could not fetch it (status ' + res.status + '). Download the .txt from gutenberg.org and use the Paste tab instead.');
+  let t = await res.text();
+  const title = ((t.match(/^Title:\s*(.+)$/m) || [])[1] || '').trim();
+  const author = ((t.match(/^Author:\s*(.+)$/m) || [])[1] || '').trim();
+  const s = t.search(/\*\*\* ?START OF[^\n]*\n/);
+  if (s >= 0) t = t.slice(s).replace(/^[^\n]*\n/, '');
+  const e = t.search(/\*\*\* ?END OF/);
+  if (e >= 0) t = t.slice(0, e);
+  fillMeta({ title, author, source: 'https://www.gutenberg.org/ebooks/' + id, lang: 'English' });
+  setDraft(splitChapters(t, $('marker').value.trim()));
+  setStatus(doneMessage('Fetched'));
+});
+
+// ---------- Publish (same document shapes as the Writer Studio) ----------
+// books/{id}: title, author, genre, language, cover, description, ownerUid, chapterTitles[], chapterCount, createdAt
+// books/{id}/chapters/{0000}: title, content, order, createdAt
+let currentUser = null;
+$('btnSave').onclick = () => run(async () => {
+  if (!currentUser) throw new Error('Sign in first.');
+  const title = $('bTitle').value.trim();
+  const author = $('bAuthor').value.trim();
+  const genre = $('bGenre').value;
+  const language = $('bLang').value;
+  const cover = $('bCover').value.trim();
+  const source = $('bSource').value.trim();
+  let description = $('bDesc').value.trim();
+  if (source) description += (description ? '\n\n' : '') + 'Source: ' + source;
+
+  if (!title || !author) throw new Error('Title and author are required.');
+  if (!genre) throw new Error('Choose a genre.');
+  if (!isValidCoverUrl(cover)) throw new Error('Cover link must start with https://');
+  if (!draft.length) throw new Error('No chapters to publish.');
+
+  const chapters = draft.map((c, i) => ({ title: c.title.trim() || ('Chapter ' + (i + 1)), text: c.text }));
+
+  $('btnSave').disabled = true;
+  let saved = 0;
+  let bookRef = null;
+  try {
+    // 1. Create the book exactly like "Create Book" in the Writer Studio
+    bookRef = await addDoc(collection(db, 'books'), {
+      title, author, genre, language, cover, description,
+      ownerUid: currentUser.uid,
+      chapterTitles: [],
+      chapterCount: 0,
+      createdAt: Date.now()
+    });
+    // 2. Add chapters in groups, each group one transaction like "+ Chapter"
+    while (saved < chapters.length) {
+      let end = saved;
+      let approxBytes = 0;
+      while (end < chapters.length && end - saved < 40 && approxBytes + chapters[end].text.length * 3 < 4000000) {
+        approxBytes += chapters[end].text.length * 3;
+        end++;
+      }
+      if (end === saved) end = saved + 1;
+      const group = chapters.slice(saved, end);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(bookRef);
+        if (!snap.exists()) throw new Error('Book not found');
+        const titles = Array.isArray(snap.data().chapterTitles) ? snap.data().chapterTitles.slice() : [];
+        const startIndex = titles.length;
+        group.forEach((c, k) => {
+          const index = startIndex + k;
+          titles.push(c.title);
+          tx.set(doc(db, 'books', bookRef.id, 'chapters', chapterDocId(index)), {
+            title: c.title, content: c.text, order: index, createdAt: Date.now()
+          });
+        });
+        tx.update(bookRef, { chapterTitles: titles, chapterCount: titles.length });
+      });
+      saved = end;
+      setStatus('Published ' + saved + ' of ' + chapters.length + ' chapters...');
+    }
+  } catch (e) {
+    if (bookRef) {
+      throw new Error('The book was created, but only ' + saved + ' of ' + chapters.length + ' chapters were saved. ' + errText(e));
+    }
+    throw e;
+  } finally {
+    $('btnSave').disabled = false;
+  }
+
+  try { localStorage.removeItem(BOOKS_CACHE_KEY); } catch (e) { /* ignore */ }
+  const n = chapters.length;
+  draft = [];
+  renderPreview();
+  $('pasteBox').value = '';
+  ['bTitle', 'bAuthor', 'bCover', 'bDesc', 'bSource'].forEach((id) => { $(id).value = ''; });
+  setStatus('Published "' + title + '" with ' + n + ' chapters. Open NovelAbby to see it.');
+});
+
+// ---------- tabs ----------
+document.querySelectorAll('[data-tab]').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('[data-tab]').forEach((x) => {
+      const on = x === b;
+      x.classList.toggle('bg-slate-800', on);
+      x.classList.toggle('text-white', on);
+    });
+    document.querySelectorAll('[data-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== b.dataset.tab));
+  };
+});
+
+// ---------- sign in ----------
+onAuthStateChanged(auth, (user) => {
+  currentUser = user;
+  const signedIn = !!user && !user.isAnonymous;
+  const isOwner = signedIn && user.emailVerified && !!user.email && OWNER_EMAILS.includes(user.email.toLowerCase());
+  $('loginForm').classList.toggle('hidden', signedIn);
+  $('btnOut').classList.toggle('hidden', !signedIn);
+  $('app').classList.toggle('hidden', !isOwner);
+  $('authStatus').textContent = !signedIn
+    ? 'Sign in with your NovelAbby owner account to add books.'
+    : isOwner
+      ? 'Signed in as ' + user.email
+      : user.email + ' is not the owner account (or its email is not verified).';
+});
+$('btnEmail').onclick = async () => {
+  try { await signInWithEmailAndPassword(auth, $('email').value.trim(), $('password').value); }
+  catch (e) { $('authStatus').textContent = errText(e); }
+};
+$('btnGoogle').onclick = async () => {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { $('authStatus').textContent = errText(e); }
+};
+$('btnOut').onclick = () => signOut(auth);
+</script>
+</body>
+</html>
