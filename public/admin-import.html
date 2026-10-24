@@ -46,6 +46,7 @@
         <button data-tab="paste" class="flex-1 rounded p-2 border bg-slate-800 text-white">Paste</button>
         <button data-tab="wiki" class="flex-1 rounded p-2 border">Wikisource</button>
         <button data-tab="gb" class="flex-1 rounded p-2 border">Gutenberg</button>
+        <button data-tab="bible" class="flex-1 rounded p-2 border">Bible</button>
       </div>
 
       <div data-panel="paste" class="space-y-2">
@@ -66,6 +67,19 @@
         <input id="gbId" inputmode="numeric" placeholder="Gutenberg book number, e.g. 1342" class="w-full border rounded p-2 text-sm">
         <p class="text-xs text-slate-500">The number is at the end of the book's gutenberg.org/ebooks/ link.</p>
         <button id="btnGb" class="w-full bg-slate-800 text-white rounded p-2">Fetch from Gutenberg</button>
+      </div>
+
+      <div data-panel="bible" class="hidden space-y-2">
+        <p class="text-xs text-slate-500">King James Version (public domain). Each Bible chapter becomes one chapter titled like "Genesis 1", with one numbered verse per line. Fetch it from Gutenberg, or load the "Plain Text UTF-8" file from gutenberg.org/ebooks/10 (more reliable on a phone).</p>
+        <button id="btnBibleFetch" class="w-full border rounded p-2">Fetch King James Bible (Gutenberg #10)</button>
+        <input id="bibleFile" type="file" accept=".txt,text/plain" class="text-sm">
+        <textarea id="bibleBox" rows="3" placeholder="...or paste the Bible text here" class="w-full border rounded p-2 text-sm"></textarea>
+        <select id="biblePart" class="w-full border rounded p-2 text-sm">
+          <option value="ot">Old Testament only (39 books, 929 chapters)</option>
+          <option value="nt">New Testament only (27 books, 260 chapters)</option>
+          <option value="all">Whole Bible in one book (1,189 chapters)</option>
+        </select>
+        <button id="btnBible" class="w-full bg-slate-800 text-white rounded p-2">Split into Bible chapters</button>
       </div>
 
       <div id="status" class="text-sm text-slate-600"></div>
@@ -210,6 +224,103 @@ function limitChapterSize(list, max) {
   }
   return out;
 }
+// ---------- Bible mode: King James text with "chapter:verse" numbers (e.g. Gutenberg #10) ----------
+const BIBLE_BOOKS = ['Genesis','Exodus','Leviticus','Numbers','Deuteronomy','Joshua','Judges','Ruth','1 Samuel','2 Samuel','1 Kings','2 Kings','1 Chronicles','2 Chronicles','Ezra','Nehemiah','Esther','Job','Psalms','Proverbs','Ecclesiastes','Song of Solomon','Isaiah','Jeremiah','Lamentations','Ezekiel','Daniel','Hosea','Joel','Amos','Obadiah','Jonah','Micah','Nahum','Habakkuk','Zephaniah','Haggai','Zechariah','Malachi','Matthew','Mark','Luke','John','Acts','Romans','1 Corinthians','2 Corinthians','Galatians','Ephesians','Philippians','Colossians','1 Thessalonians','2 Thessalonians','1 Timothy','2 Timothy','Titus','Philemon','Hebrews','James','1 Peter','2 Peter','1 John','2 John','3 John','Jude','Revelation'];
+const BIBLE_CHAPTERS = [50,40,27,36,34,24,21,4,31,24,22,25,29,36,10,13,10,42,150,31,12,8,66,52,5,48,12,14,3,9,1,4,7,3,3,3,2,14,4,28,16,24,21,28,16,16,13,6,6,4,4,5,3,6,4,3,1,13,5,5,3,5,1,1,1,22];
+const VERSE_RE = /^(\d{1,3}):(\d{1,3})\s+(.*\S)\s*$/;
+
+// Remove the Project Gutenberg licence text before and after the book
+function stripGutenberg(text) {
+  let t = text;
+  const s = t.search(/\*\*\* ?START OF[^\n]*\n/);
+  if (s >= 0) t = t.slice(s).replace(/^[^\n]*\n/, '');
+  const e = t.search(/\*\*\* ?END OF/);
+  if (e >= 0) t = t.slice(0, e);
+  return t;
+}
+
+// Reads "1:1 In the beginning..." verses. A new book starts at every "1:1".
+// Works whether verses are separated by blank lines or run on directly, and
+// whether long verses are wrapped over several lines.
+function parseBible(raw) {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  const books = [];
+  let cur = null, chapter = null, verse = null;
+  let blocks = [];      // text blocks seen since the last verse (a book heading, usually)
+  let curBlock = null;  // lines of the block being read
+  let inVerse = false;  // the previous line belonged to a verse
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) {
+      if (curBlock) { blocks.push(curBlock.join(' ')); curBlock = null; }
+      inVerse = false;
+      continue;
+    }
+    const m = t.match(VERSE_RE);
+    if (m) {
+      if (curBlock) { blocks.push(curBlock.join(' ')); curBlock = null; }
+      const c = parseInt(m[1], 10), v = parseInt(m[2], 10);
+      if (!cur || (c === 1 && v === 1)) {
+        cur = { heading: blocks.length ? blocks[blocks.length - 1] : '', chapters: [] };
+        books.push(cur);
+        chapter = null;
+      } else if (blocks.length && verse) {
+        verse.text += ' ' + blocks.join(' '); // text after a blank line that was really part of the verse
+      }
+      blocks = [];
+      if (!chapter || chapter.num !== c) { chapter = { num: c, verses: [] }; cur.chapters.push(chapter); }
+      verse = { num: v, text: m[3] };
+      chapter.verses.push(verse);
+      inVerse = true;
+      continue;
+    }
+    if (inVerse && verse) { verse.text += ' ' + t; continue; } // wrapped line of the same verse
+    if (!curBlock) curBlock = [];
+    curBlock.push(t);
+  }
+  return books;
+}
+
+function cleanBibleHeading(h) {
+  let s = (h || '').replace(/\s+/g, ' ').trim();
+  const called = s.match(/called\s+(.+)$/i);
+  if (called) s = called[1];
+  return s.replace(/^the\s+/i, '').replace(/^book of\s+/i, '').trim();
+}
+
+// part: 'all' | 'ot' | 'nt'. Old/New Testament can only be told apart when all 66 books are present.
+function bibleToChapters(books, part) {
+  const canon = books.length === 66;
+  const out = [];
+  books.forEach((b, i) => {
+    if (canon && part === 'ot' && i >= 39) return;
+    if (canon && part === 'nt' && i < 39) return;
+    const name = canon ? BIBLE_BOOKS[i] : (cleanBibleHeading(b.heading) || ('Book ' + (i + 1)));
+    b.chapters.forEach((ch) => {
+      out.push({ title: name + ' ' + ch.num, text: ch.verses.map((v) => v.num + ' ' + v.text).join('\n') });
+    });
+  });
+  return out;
+}
+
+// Compares what was found with the known shape of the Bible, so a bad file is caught before publishing
+function bibleReport(books) {
+  let chapters = 0, verses = 0;
+  books.forEach((b) => { chapters += b.chapters.length; b.chapters.forEach((c) => { verses += c.verses.length; }); });
+  const issues = [];
+  if (books.length === 66) {
+    books.forEach((b, i) => {
+      const nums = new Set(b.chapters.map((c) => c.num));
+      const missing = [];
+      for (let n = 1; n <= BIBLE_CHAPTERS[i]; n++) if (!nums.has(n)) missing.push(n);
+      if (missing.length) issues.push(BIBLE_BOOKS[i] + ' is missing chapter ' + missing.slice(0, 3).join(', ') + (missing.length > 3 ? '...' : ''));
+      else if (b.chapters.length !== BIBLE_CHAPTERS[i]) issues.push(BIBLE_BOOKS[i] + ' has ' + b.chapters.length + ' chapters, expected ' + BIBLE_CHAPTERS[i]);
+    });
+  } else {
+    issues.push('found ' + books.length + ' book(s), but the whole Bible has 66');
+  }
+  return { books: books.length, chapters, verses, issues };
+}
 // </SPLITTER>
 
 // ---------- preview ----------
@@ -352,6 +463,53 @@ $('btnGb').onclick = () => run(async () => {
   fillMeta({ title, author, source: 'https://www.gutenberg.org/ebooks/' + id, lang: 'English' });
   setDraft(splitChapters(t, $('marker').value.trim()));
   setStatus(doneMessage('Fetched'));
+});
+
+// ---------- Bible tab ----------
+let bibleText = '';
+$('bibleFile').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  bibleText = await f.text();
+  $('bibleBox').value = '';
+  setStatus('Loaded ' + f.name + ' (' + Math.round(bibleText.length / 1000) + 'k characters). Now tap "Split into Bible chapters".');
+};
+$('btnBibleFetch').onclick = () => run(async () => {
+  setStatus('Fetching the King James Bible (about 4 MB)...');
+  const target = 'https://www.gutenberg.org/cache/epub/10/pg10.txt';
+  // Gutenberg does not allow direct browser requests, so this goes through a public relay
+  const res = await fetch('https://api.allorigins.win/raw?url=' + encodeURIComponent(target));
+  if (!res.ok) throw new Error('Could not fetch it (status ' + res.status + '). Download the "Plain Text UTF-8" file from gutenberg.org/ebooks/10 and choose it with the file picker below.');
+  bibleText = stripGutenberg(await res.text());
+  $('bibleBox').value = '';
+  setStatus('Fetched ' + Math.round(bibleText.length / 1000) + 'k characters. Now tap "Split into Bible chapters".');
+});
+$('btnBible').onclick = () => run(async () => {
+  const raw = $('bibleBox').value.trim() || bibleText;
+  if (!raw.trim()) throw new Error('Fetch the Bible text, choose the file, or paste it first.');
+  const parsed = parseBible(stripGutenberg(raw));
+  if (!parsed.length) throw new Error('No verses like "1:1 In the beginning..." were found. This mode needs the King James text from Gutenberg (#10).');
+  const part = $('biblePart').value;
+  if (part !== 'all' && parsed.length !== 66) {
+    throw new Error('Found ' + parsed.length + ' book(s) instead of 66, so I cannot tell the Old Testament from the New. Choose "Whole Bible", or check the text.');
+  }
+  const report = bibleReport(parsed);
+  setDraft(bibleToChapters(parsed, part));
+
+  const titles = { ot: 'Bible (KJV) - Old Testament', nt: 'Bible (KJV) - New Testament', all: 'Bible (KJV)' };
+  $('bTitle').value = titles[part];
+  if (!$('bAuthor').value.trim()) $('bAuthor').value = 'King James Version';
+  if (!$('bGenre').value) $('bGenre').value = 'Scripture';
+  $('bLang').value = 'English';
+  if (!$('bDesc').value.trim()) $('bDesc').value = 'The Holy Bible, King James Version (public domain).';
+  if (!$('bSource').value.trim()) $('bSource').value = 'https://www.gutenberg.org/ebooks/10';
+
+  const found = report.books + ' books, ' + report.chapters + ' chapters, ' + report.verses + ' verses in the file.';
+  if (report.issues.length) {
+    setStatus('Check before publishing: ' + report.issues.slice(0, 4).join('; ') + '. (' + found + ')', true);
+  } else {
+    setStatus('Matches the standard Bible: ' + found + ' Publishing ' + draft.length + ' chapters. Check the list below.');
+  }
 });
 
 // ---------- Publish (same document shapes as the Writer Studio) ----------
