@@ -50,8 +50,13 @@
       </div>
 
       <div data-panel="paste" class="space-y-2">
-        <textarea id="pasteBox" rows="8" placeholder="Paste the whole book here, or load a .txt file below" class="w-full border rounded p-2 text-sm"></textarea>
-        <input id="fileIn" type="file" accept=".txt,text/plain" class="text-sm">
+        <textarea id="pasteBox" rows="8" placeholder="Paste the whole book here, or load a .txt or .pdf file below" class="w-full border rounded p-2 text-sm"></textarea>
+        <input id="fileIn" type="file" accept=".txt,.pdf,text/plain,application/pdf" class="text-sm">
+        <select id="pdfMode" class="w-full border rounded p-2 text-sm">
+          <option value="prose">If PDF: join lines into paragraphs (novels, stories)</option>
+          <option value="keep">If PDF: keep every line as it is (poems, songs)</option>
+        </select>
+        <p class="text-xs text-slate-500">A PDF must contain real text that you can select. Scanned pages (photos of pages) have no text to read.</p>
         <input id="marker" placeholder="Optional: chapter marker, e.g. ###  (lines starting with it become chapter titles)" class="w-full border rounded p-2 text-sm">
         <p class="text-xs text-slate-500">Lines like "Chapter 1", "CHAPTER I", "Chapter One", "অধ্যায় ১" and "পরিচ্ছেদ ২" are detected automatically.</p>
         <button id="btnSplit" class="w-full bg-slate-800 text-white rounded p-2">Split into chapters</button>
@@ -321,6 +326,156 @@ function bibleReport(books) {
   }
   return { books: books.length, chapters, verses, issues };
 }
+// ---------- PDF: turn the text pdf.js finds into clean paragraphs ----------
+const TERMINAL = /[.!?।॥"'“”‘’)\]:;…]$/;
+const isMarkerLine = (t, marker) => !!marker && t.startsWith(marker);
+
+// pdf.js text items (pieces of text with positions) -> lines of one page
+function itemsToLines(items) {
+  const raw = [];
+  let cur = null;
+  for (const it of items) {
+    if (!it || typeof it.str !== 'string' || !it.transform) continue;
+    const x = it.transform[4], y = it.transform[5];
+    const h = Math.abs(it.height) || Math.abs(it.transform[3]) || 10;
+    const w = it.width || 0;
+    if (cur && Math.abs(y - cur.y) <= Math.max(1.5, cur.h * 0.5)) {
+      const gap = x - cur.endX;
+      if (it.str && gap > cur.h * 0.15 && !/\s$/.test(cur.text) && !/^\s/.test(it.str)) cur.text += ' ';
+      cur.text += it.str;
+      cur.endX = Math.max(cur.endX, x + w);
+      cur.h = Math.max(cur.h, h);
+    } else {
+      if (cur) raw.push(cur);
+      cur = { text: it.str, x, y, h, endX: x + w };
+    }
+    if (it.hasEOL) { raw.push(cur); cur = null; }
+  }
+  if (cur) raw.push(cur);
+  return raw
+    .map((l) => ({ text: l.text.replace(/­$/, '-').replace(/\s+/g, ' ').trim(), x: l.x, y: l.y, h: l.h, endX: l.endX }))
+    .filter((l) => l.text);
+}
+
+// pages = array of line arrays. mode: 'prose' joins lines into paragraphs, 'keep' keeps every line (poems).
+function pdfPagesToText(pages, mode, marker) {
+  const keep = mode === 'keep';
+  const clean = pages.map((lines) => lines.slice());
+
+  // 1. page numbers alone on the first or last line of a page
+  const isPageNum = (s) => /^[\s\-–—•·]*(page\s*)?[0-9০-৯]{1,5}[\s\-–—•·]*$/i.test(s);
+  clean.forEach((lines) => {
+    if (lines.length && isPageNum(lines[0].text)) lines.shift();
+    if (lines.length && isPageNum(lines[lines.length - 1].text)) lines.pop();
+  });
+
+  // 2. running headers/footers: the same line (digits ignored) at the top or bottom of many pages.
+  //    Chapter headings are compared exactly, so "Chapter 1", "Chapter 2"... are never mistaken for a header.
+  if (clean.length >= 4) {
+    const key = (s) => (isHeadingLine(s) ? s.toLowerCase() : s.replace(/[0-9০-৯]+/g, '#').toLowerCase());
+    const freq = new Map();
+    clean.forEach((lines) => {
+      const seen = new Set();
+      [0, 1, lines.length - 2, lines.length - 1].forEach((i) => { if (i >= 0 && i < lines.length) seen.add(key(lines[i].text)); });
+      seen.forEach((k) => freq.set(k, (freq.get(k) || 0) + 1));
+    });
+    const limit = Math.max(3, Math.ceil(clean.length * 0.3));
+    clean.forEach((lines) => {
+      for (let n = 0; n < 2 && lines.length && freq.get(key(lines[0].text)) >= limit; n++) lines.shift();
+      for (let n = 0; n < 2 && lines.length && freq.get(key(lines[lines.length - 1].text)) >= limit; n++) lines.pop();
+    });
+  }
+
+  // 3. group lines into paragraphs using the gaps, indents and short last lines in the layout
+  const blocks = [];
+  clean.forEach((lines, pi) => {
+    if (!lines.length) return;
+    const gaps = [];
+    for (let i = 1; i < lines.length; i++) { const d = Math.abs(lines[i - 1].y - lines[i].y); if (d > 0.5) gaps.push(d); }
+    gaps.sort((a, b) => a - b);
+    const med = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
+    const xs = lines.map((l) => l.x).sort((a, b) => a - b);
+    const margin = xs[Math.floor((xs.length - 1) * 0.1)];
+    const maxEnd = Math.max(...lines.map((l) => l.endX));
+    let block = null;
+    lines.forEach((ln, i) => {
+      const prev = i > 0 ? lines[i - 1] : null;
+      const heading = isHeadingLine(ln.text) || isMarkerLine(ln.text, marker);
+      const prevHeading = !!prev && (isHeadingLine(prev.text) || isMarkerLine(prev.text, marker));
+      const gap = !!prev && med > 0 && Math.abs(prev.y - ln.y) > med * 1.45;
+      const indent = ln.x - margin > ln.h * 0.9;
+      const shortEnd = !!prev && prev.endX < maxEnd - prev.h * 3 && TERMINAL.test(prev.text);
+      let why = null;
+      if (heading || prevHeading) why = 'heading';
+      else if (!block) why = indent ? 'indent' : 'first';
+      else if (gap) why = 'gap';
+      else if (!keep && indent) why = 'indent';
+      else if (!keep && shortEnd) why = 'short';
+      if (why) { block = { lines: [], why, page: pi }; blocks.push(block); }
+      block.lines.push(ln.text);
+    });
+  });
+
+  // 4. write the text out
+  const joinLines = (arr) => {
+    let s = arr[0];
+    for (let i = 1; i < arr.length; i++) {
+      if (/[A-Za-z]-$/.test(s) && /^[a-z]/.test(arr[i])) s = s.slice(0, -1) + arr[i]; // word split with a hyphen at the line end
+      else s += ' ' + arr[i];
+    }
+    return s;
+  };
+  const out = [];
+  blocks.forEach((b) => {
+    const text = keep ? b.lines.join('\n') : joinLines(b.lines);
+    const last = out.length ? out[out.length - 1] : null;
+    // a sentence cut off at the bottom of a page carries on at the top of the next one
+    if (!keep && last && b.why === 'first' && !TERMINAL.test(last) && last.length >= 60) out[out.length - 1] = joinLines([last, text]);
+    else out.push(text);
+  });
+  return out.join('\n\n')
+    .replace(/ﬀ/g, 'ff').replace(/ﬁ/g, 'fi').replace(/ﬂ/g, 'fl').replace(/ﬃ/g, 'ffi').replace(/ﬄ/g, 'ffl')
+    .replace(/­/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// Reads every page with the pdf.js library (passed in, so it can be tested)
+async function readPdfPages(pdfjsLib, data, onProgress) {
+  const pdf = await pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
+  const pages = [];
+  try {
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const page = await pdf.getPage(n);
+      const content = await page.getTextContent();
+      pages.push(itemsToLines(content.items));
+      page.cleanup();
+      if (onProgress) onProgress(n, pdf.numPages);
+    }
+  } finally {
+    await pdf.destroy();
+  }
+  return pages;
+}
+
+// Which script the text is in, and whether it looks garbled (old Bengali fonts often come out as symbols)
+function scriptStats(text) {
+  let bn = 0, latin = 0, odd = 0, letters = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    if (c >= 0x0980 && c <= 0x09FF) { bn++; letters++; }
+    else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { latin++; letters++; }
+    else if (c === 0xFFFD || (c >= 0xE000 && c <= 0xF8FF)) odd++;
+    else if (/\p{L}/u.test(ch)) letters++;
+  }
+  const total = text.replace(/\s/g, '').length;
+  let language = '';
+  if (letters >= 100) {
+    if (bn / letters > 0.3) language = 'Bengali';
+    else if (latin / letters > 0.95) language = 'English';
+  }
+  return { total, language, garbled: total > 0 && odd / total > 0.02 };
+}
 // </SPLITTER>
 
 // ---------- preview ----------
@@ -374,12 +529,66 @@ function fillMeta(meta) {
 $('bGenre').innerHTML = '<option value="">Choose a genre</option>' + GENRES.map((g) => '<option>' + g + '</option>').join('');
 $('bLang').innerHTML = LANGUAGES.map((l) => '<option>' + l + '</option>').join('');
 
-// ---------- Option 1: paste / .txt ----------
-$('fileIn').onchange = async (e) => {
+// ---------- Option 1: paste / .txt / .pdf ----------
+// The PDF reader (pdf.js) is only downloaded when you pick a PDF
+const PDFJS_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+let pdfJsPromise = null;
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!pdfJsPromise) {
+    pdfJsPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = PDFJS_BASE + 'pdf.min.js';
+      s.onload = () => {
+        if (!window.pdfjsLib) { pdfJsPromise = null; reject(new Error('The PDF reader did not start. Reload the page and try again.')); return; }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.min.js';
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = () => { pdfJsPromise = null; reject(new Error('Could not load the PDF reader. Check your internet connection and try again.')); };
+      document.head.append(s);
+    });
+  }
+  return pdfJsPromise;
+}
+
+let pdfPagesCache = null; // lines of the last PDF, so switching "join lines / keep lines" can rebuild the text
+$('fileIn').onchange = (e) => run(async () => {
   const f = e.target.files[0];
   if (!f) return;
-  $('pasteBox').value = await f.text();
-  fillMeta({ title: f.name.replace(/\.txt$/i, '') });
+  if (!(/\.pdf$/i.test(f.name) || f.type === 'application/pdf')) {
+    pdfPagesCache = null;
+    $('pasteBox').value = await f.text();
+    fillMeta({ title: f.name.replace(/\.txt$/i, '') });
+    return;
+  }
+  setStatus('Loading the PDF reader...');
+  const pdfjsLib = await loadPdfJs();
+  setStatus('Opening ' + f.name + '...');
+  const data = new Uint8Array(await f.arrayBuffer());
+  let pages;
+  try {
+    pages = await readPdfPages(pdfjsLib, data, (n, total) => setStatus('Reading page ' + n + ' of ' + total + '...'));
+  } catch (err) {
+    if (err && err.name === 'PasswordException') throw new Error('This PDF is password-protected. Remove the password first, then try again.');
+    throw new Error('Could not read this PDF: ' + (err && err.message ? err.message : err));
+  }
+  const text = pdfPagesToText(pages, $('pdfMode').value, $('marker').value.trim());
+  if (text.replace(/\s/g, '').length < 20 * Math.max(1, pages.length)) {
+    pdfPagesCache = null;
+    throw new Error('No readable text found in this PDF. It is probably scanned pages (pictures). Tip: upload it to Google Drive, open it with Google Docs, which reads the text from the pictures, then download that as a .txt file and load that here.');
+  }
+  pdfPagesCache = pages;
+  $('pasteBox').value = text;
+  const stats = scriptStats(text);
+  fillMeta({ title: f.name.replace(/\.pdf$/i, ''), lang: stats.language });
+  const done = 'Read ' + pages.length + ' pages (' + Math.round(text.length / 1000) + 'k characters). Check the text in the box, then tap "Split into chapters".';
+  if (stats.garbled) setStatus(done + ' Warning: many characters look garbled, so this PDF may use an old font. Check the text carefully before publishing.', true);
+  else setStatus(done);
+});
+$('pdfMode').onchange = () => {
+  if (!pdfPagesCache) return;
+  $('pasteBox').value = pdfPagesToText(pdfPagesCache, $('pdfMode').value, $('marker').value.trim());
+  setStatus('Text rebuilt. Check it, then tap "Split into chapters".');
 };
 $('btnSplit').onclick = () => run(async () => {
   const t = $('pasteBox').value;
